@@ -19,7 +19,9 @@
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
-import { convertPublicPower, convertForecast, convertTrade } from "./lib/energy-charts.mjs";
+import {
+  convertPublicPower, convertForecast, convertTrade, convertPrice, BIDDING_ZONES, PUBLISHABLE_PRICE_ZONES,
+} from "./lib/energy-charts.mjs";
 import * as epias from "./lib/epias.mjs";
 
 const API = "https://api.energy-charts.info/v2";
@@ -27,6 +29,9 @@ const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
 const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
 const SPACING_MS = 31000; // hız sınırı: uç nokta başına dakikada 2 istek
+// Gün dosyasının içerik sürümü. Yeni bir veri türü eklendiğinde artırılır; eski sürümle kesinleşmiş son
+// günler --finalize ile yeniden toplanır. 2: gün öncesi fiyatlar.
+const DATA_VERSION = 2;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
@@ -49,6 +54,14 @@ const ATTRIBUTION = {
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
   },
   epias: { id: "epias", name: "EPİAŞ Şeffaflık Platformu", url: "https://seffaflik.epias.com.tr" },
+  // Energy-Charts'ın yayımlanabilir fiyat verisinin kaynağı
+  smard: {
+    id: "smard",
+    name: "Bundesnetzagentur | SMARD.de",
+    url: "https://www.smard.de",
+    license: "CC BY 4.0",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+  },
 };
 
 const root = new URL("../", import.meta.url);
@@ -162,8 +175,38 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
       console.log(`  ${zone}  ticaret ${trade ? `${Object.keys(trade.partners).length} komşu` : "kullanılamadı"}`);
     }
   }
-  if (extras) await Promise.all([forecasts(), trades()]);
-  return { zones, problems };
+  // Gün öncesi fiyatlar: bölge başına bir istek; yalnızca CC BY 4.0 lisanslı yanıtlar kullanılır.
+  const priced = [];
+  async function prices() {
+    // Üretim verisi gelmeyen ülkenin de fiyatı olabilir (ör. Danimarka); o yüzden tüm ülkelere bakılır.
+    for (const zone of Object.values(ZONES).sort()) {
+      if (NOT_COVERED.has(zone)) continue;
+      const all = BIDDING_ZONES[zone] || [];
+      const parts = {};
+      for (const bzn of all.filter((id) => PUBLISHABLE_PRICE_ZONES.has(id))) {
+        const body = await load(`price-${bzn.replace(/[()]/g, "_")}`, "price", `bzn=${encodeURIComponent(bzn)}`);
+        if (!body || body.none) continue;
+        const { values, note, smard } = convertPrice(body, startMs, STEPS, STEP_MINUTES);
+        if (values) {
+          parts[bzn] = values;
+          if (smard) priced.push(zone);
+        } else if (!/lisans/.test(note)) problems.push(`${zone} fiyat ${bzn}: ${note}`);
+      }
+      const used = Object.keys(parts);
+      if (used.length === 0) continue;
+      // Ülke fiyatı, kullanılabilen bölgelerinin ortalamasıdır; bölgeler ayrıca saklanır.
+      const eur = Array.from({ length: STEPS }, (_, i) => {
+        const here = used.map((bzn) => parts[bzn][i]).filter((v) => v != null);
+        return here.length ? Math.round((here.reduce((a, b) => a + b, 0) / here.length) * 100) / 100 : null;
+      });
+      const nulls = () => new Array(STEPS).fill(null);
+      zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
+      zones[zone].price = { eur, complete: used.length === all.length, ...(all.length > 1 ? { zones: parts } : {}) };
+    }
+    console.log(`  fiyat: ${Object.values(zones).filter((z) => z.price).length} ülke`);
+  }
+  if (extras) await Promise.all([forecasts(), trades(), prices()]);
+  return { zones, problems, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -210,6 +253,10 @@ async function collectEpias(date, startMs, { extras }) {
     // yayımlanmış son ayı döndürür. Gün için değer yoksa üretim servisindeki "Uluslararası" kalemi, yani
     // gerçekleşen net alışveriş kullanılır (pozitif ithalat, negatif ihracat; Aralık 2026'da komşu ülke
     // verisiyle karşılaştırılarak doğrulandı).
+    const priceItems = await get("price");
+    const price = priceItems && epias.convertPrice(priceItems, startMs, STEPS, STEP_MINUTES);
+    if (price) zone.price = price;
+    else if (priceItems) problems.push(describe("price", priceItems));
     const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
     if (trade) zone.trade = { ...trade, kind: "scheduled" };
     else if (international) zone.trade = { net: international, partners: {}, kind: "actual" };
@@ -217,7 +264,7 @@ async function collectEpias(date, startMs, { extras }) {
   }
   const filled = (values) => values.filter((v) => v !== null).length;
   const tradeWord = !zone.trade ? "yok" : zone.trade.kind === "actual" ? "gerçekleşen" : "planlanan";
-  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${tradeWord}`;
+  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${tradeWord}, fiyat ${zone.price ? "var" : "yok"}`;
   console.log(`  ${summary}`);
   annotate("notice", summary);
   return { zones: { TR: zone }, problems };
@@ -233,7 +280,8 @@ async function collectDay(date, options) {
   const previous = existsSync(file) ? JSON.parse(readFileSync(file)) : null;
   // "auto": tahmin ve ticaret bu kaynak için dosyada zaten varsa yeniden istenmez. EPİAŞ'ta bunlar yalnızca
   // iki ek istek olduğu için her seferinde alınır.
-  const hadExtras = (source) => Object.entries(previous?.zones || {}).some(([zone, data]) => ownerOf(zone) === source && data.trade);
+  const owned = (source) => Object.entries(previous?.zones || {}).filter(([zone]) => ownerOf(zone) === source).map(([, data]) => data);
+  const hadExtras = (source) => owned(source).some((data) => data.trade) && owned(source).some((data) => data.price);
   const wantsExtras = (source) => options.extras === "on" || (options.extras === "auto" && (source === "epias" || !hadExtras(source)));
   const withExtras = new Set();
   const zones = { ...(previous?.zones || {}) };
@@ -263,10 +311,11 @@ async function collectDay(date, options) {
     else {
       for (const zone of covered) {
         const before = previous?.zones?.[zone];
-        for (const key of ["forecast", "forecastType", "trade"]) if (before?.[key] && !zones[zone][key]) zones[zone][key] = before[key];
+        for (const key of ["forecast", "forecastType", "trade", "price"]) if (before?.[key] && !zones[zone][key]) zones[zone][key] = before[key];
       }
     }
     attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
+    for (const [extra, list] of Object.entries(result.alsoCredit || {})) attribution.set(extra, { ...ATTRIBUTION[extra], zones: list });
     updated++;
   }
   for (const problem of problems) {
@@ -286,7 +335,8 @@ async function collectDay(date, options) {
   // Kesinleşmiş gün: gün bitmiş, kaynakların veriyi tamamlaması için yeterli süre geçmiş ve Avrupa verisi
   // tahmin/ticaretle birlikte bu çalıştırmada alınmış (ya da dosya zaten kesinleşmiş). Türkiye verisi o
   // anda alınamadıysa gün yine kesinleşir; aksi halde her saat baştan toplanırdı.
-  const final = settled && (withExtras.has("energy-charts") || previous?.meta.final === true);
+  const alreadyFinal = previous?.meta.final === true && (previous.meta.version || 1) >= DATA_VERSION;
+  const final = settled && (withExtras.has("energy-charts") || alreadyFinal);
 
   const out = {
     meta: {
@@ -295,11 +345,12 @@ async function collectDay(date, options) {
       timezone: "Europe/Istanbul",
       start: new Date(startMs).toISOString(),
       stepMinutes: STEP_MINUTES,
-      unit: { generation: "MW", demand: "MW", forecast: "MW", trade: "MW" },
+      unit: { generation: "MW", demand: "MW", forecast: "MW", trade: "MW", price: "EUR/MWh" },
       tradeSign: "pozitif = ithalat, negatif = ihracat",
       collectedAt: new Date().toISOString(),
       partial: !isOver,
       final,
+      version: DATA_VERSION,
       attribution: [...attribution.values()],
     },
     sources: sourceIds,
@@ -331,7 +382,10 @@ function pendingDays(count) {
     const date = turkeyDate(startOf(today) - back * DAY_MS + DAY_MS / 2);
     if (startOf(date) + DAY_MS + SETTLE_MS > Date.now()) continue;
     const file = dayFile(date);
-    if (existsSync(file) && JSON.parse(readFileSync(file)).meta.final) continue;
+    if (existsSync(file)) {
+      const { meta } = JSON.parse(readFileSync(file));
+      if (meta.final && (meta.version || 1) >= DATA_VERSION) continue;
+    }
     out.push(date);
   }
   return out;

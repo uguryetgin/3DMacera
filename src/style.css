@@ -337,6 +337,11 @@ button:focus-visible,
 .tip-name {
   color: var(--ink-2);
 }
+.tip-note {
+  margin-top: 4px !important;
+  color: var(--ink-2);
+  font-size: 12px;
+}
 
 /* Renk açıklaması */
 .legend {
