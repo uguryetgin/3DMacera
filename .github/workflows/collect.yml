@@ -64,7 +64,8 @@ jobs:
             echo "Değişiklik yok."
           else
             git commit -m "Veri: $DATE ($INPUT_SOURCE)"
-            git push
+            # Çalışma başladıktan sonra main ilerlediyse önce güncel hali alınır
+            git push || { git pull --rebase && git push; }
           fi
         env:
           INPUT_SOURCE: ${{ inputs.source }}
