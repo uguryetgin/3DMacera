@@ -31,6 +31,9 @@ yatay renk bantlarıyla boyanır.
 - Ortalama fiyat, fiyatı olan ülkelerin **o günkü ortalama talebine göre ağırlıklı** ortalamasıdır; talep
   verisi olmayan ülke (ör. Danimarka) ortalamaya girmez. Ağırlık günlük olduğu için talebi henüz yayımlanmamış
   saatlerde de ortalama hesaplanır.
+- Bayrak kipi: "Üretim | Fiyat | Bayrak" düğmesindeki üçüncü seçenek; ülkelerin içi üretim bantları yerine
+  kendi bayrağıyla boyanır (ülke sınırına kırpılır, uzun ya da yayvan ülkelerde oran en çok %25 esnetilir).
+  Etiket yine toplam üretimdir; panel, tablo ve ipuçları üretimi göstermeye devam eder.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
   olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
@@ -189,6 +192,9 @@ hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `m
   (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.
   Böylece eksik veri, toplamı yapay olarak düşmüş göstermez.
 - Ülke sınırları: [Natural Earth](https://www.naturalearthdata.com/) (kamu malı), `world-atlas` paketi üzerinden.
+- Bayraklar: [flag-icons](https://github.com/lipis/flag-icons) 7.8.0 (MIT; lisans metni `public/flags/LICENSE.txt`),
+  yalnızca gereken 28 ülkenin 4:3 SVG dosyası `public/flags/` altına kopyalanmıştır; site bunları kendi
+  adresinden yükler. Windows bayrak emojisi göstermediği için emoji kullanılmaz.
 - Uydu zemini: NASA Blue Marble ("BlueMarble_ShadedRelief_Bathymetry"), NASA'nın Global Imagery Browse Services
   (GIBS / ESDIS) servisinden; ücret ve erişim kısıtı yoktur. Görsel `scripts/build-basemap.mjs` ile haritanın
   izdüşümüne yeniden örneklenip sayfaya gömülmüştür; site çalışırken NASA'ya bağlanmaz.

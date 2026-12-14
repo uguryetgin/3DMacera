@@ -103,21 +103,40 @@ export function createMap(svg, geo, handlers) {
     if (lastView) render(lastView);
   }
 
-  // view: { bandsOf(id) -> [{ color, share }] ya da veri yoksa null, labelOf(id), ariaOf(id), hover,
-  //         selected, night: gece yarıküresi (GeoJSON) }
+  // view: { bandsOf(id) -> [{ color, share }] ya da veri yoksa null, flagOf(id) -> bayrak görselinin adresi
+  //         (bayrak kipinde; verilirse bantların yerine çizilir), labelOf(id), ariaOf(id), hover, selected,
+  //         night: gece yarıküresi (GeoJSON) }
   function render(view) {
     lastView = view;
     for (const zone of zones) {
       const [[x0, y0], [x1, y1]] = zone.bounds;
-      const bands = view.bandsOf(zone.id);
+      // Bayrak kipi: ülkenin içi, sınırlarına kırpılmış bayrağıyla doldurulur (taşan kısım kesilir).
+      const flag = view.flagOf?.(zone.id);
+      if (flag) {
+        zone.base.classList.remove("is-missing");
+        zone.label?.group.classList.remove("is-missing");
+        zone.bandGroup.replaceChildren();
+        // Bayraklar 4:3'tür. Uzun ya da yayvan ülkede bayrağın daha çoğu görünsün diye oran en çok %25
+        // esnetilir; görsel, ülkenin çerçevesini tamamen kaplayacak kadar büyütülüp ortalanır (taşan kesilir).
+        // Ölçü burada hesaplanır, çünkü tarayıcılar SVG görselde "slice" yerine sığdırmayı uygulayabiliyor.
+        const boxW = x1 - x0;
+        const boxH = y1 - y0;
+        const ratio = Math.min((4 / 3) * 1.25, Math.max(4 / 3 / 1.25, boxW / boxH));
+        const width = Math.max(boxW, boxH * ratio);
+        const height = width / ratio;
+        node("image", { href: flag, x: x0 - (width - boxW) / 2, y: y0 - (height - boxH) / 2, width, height, preserveAspectRatio: "none" }, zone.bandGroup);
+      }
+      const bands = flag ? null : view.bandsOf(zone.id);
       // Verisi olmayan ülke bantsız ve soluk çizilir; sıfır değer gibi gösterilmez.
-      zone.base.classList.toggle("is-missing", !bands);
-      zone.label?.group.classList.toggle("is-missing", !bands);
+      if (!flag) {
+        zone.base.classList.toggle("is-missing", !bands);
+        zone.label?.group.classList.toggle("is-missing", !bands);
+      }
       const shares = (bands || []).map((band) => band.share);
       const cuts = bandCuts(zone.profile, shares, y1 - y0);
       const visible = shares.map((s, i) => (s > 0 ? i : -1)).filter((i) => i >= 0);
 
-      zone.bandGroup.replaceChildren();
+      if (!flag) zone.bandGroup.replaceChildren();
       for (const i of visible) {
         let top = y0 + cuts[i];
         let bottom = y0 + cuts[i + 1];

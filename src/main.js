@@ -92,7 +92,8 @@ async function init() {
     hover: null,
     selected: zoneIds.includes(saved?.selected) ? saved.selected : null,
     view: saved?.view === "table" ? "table" : "map",
-    mode: saved?.mode === "price" ? "price" : "generation", // haritada üretim karışımı ya da gün öncesi fiyat
+    // Harita kipi: üretim karışımı, gün öncesi fiyat ya da ülke bayrakları (bayrakta panel ve tablo üretimi gösterir)
+    mode: ["price", "flag"].includes(saved?.mode) ? saved.mode : "generation",
     playing: false,
   });
 
@@ -254,8 +255,10 @@ async function init() {
     $("time").setAttribute("aria-label", t.timeLabel);
     $("mode-generation").textContent = t.modeGeneration;
     $("mode-price").textContent = t.modePrice;
+    $("mode-flag").textContent = t.modeFlag;
     $("mode-generation").setAttribute("aria-pressed", String(state.mode === "generation"));
     $("mode-price").setAttribute("aria-pressed", String(state.mode === "price"));
+    $("mode-flag").setAttribute("aria-pressed", String(state.mode === "flag"));
     $("view-map").textContent = t.map;
     $("view-table").textContent = t.table;
     $("view-map").setAttribute("aria-pressed", String(state.view === "map"));
@@ -281,6 +284,8 @@ async function init() {
         item.append(swatch(color), make("span", "", last ? `≥ ${fmt.mw.format(from)}` : `${fmt.mw.format(from)} – ${fmt.mw.format(from + priceStep)}`));
         legend.append(item);
       });
+    } else if (state.mode === "flag") {
+      legend.replaceChildren(make("span", "legend-title", t.flagLegend), make("span", "legend-item", t.flagNote));
     } else {
       legend.replaceChildren(make("span", "legend-title", t.legend));
       for (const source of SOURCES) {
@@ -298,7 +303,7 @@ async function init() {
       legend.append(make("span", "legend-item", `* ${t.priceStar}`));
     }
     const lacks = (id) => (state.mode === "price" ? priceOf(id, state.step) == null : mixOf(id, state.step).missing);
-    if (zoneIds.some(lacks)) {
+    if (state.mode !== "flag" && zoneIds.some(lacks)) {
       const missing = make("span", "legend-item");
       missing.append(make("span", "swatch swatch-missing"), make("span", "", t.noData));
       legend.append(missing);
@@ -317,7 +322,7 @@ async function init() {
       a.rel = "noopener noreferrer";
       return a;
     };
-    if (day.meta.sample) return void footer.append(`${t.boundaries}. ${t.sampleNote}`);
+    if (day.meta.sample) return void footer.append(`${t.boundaries}. ${t.flagsCredit}. ${t.sampleNote}`);
     const sources = day.meta.attribution || [];
     if (sources.length > 0) footer.append(`${t.dataFrom}: `);
     sources.forEach((source, i) => {
@@ -329,7 +334,7 @@ async function init() {
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
-    footer.append(`${t.boundaries}.`);
+    footer.append(`${t.boundaries}. ${t.flagsCredit}.`);
   }
 
   function renderTime(state) {
@@ -372,6 +377,8 @@ async function init() {
       selected: state.selected,
       night: nightPolygon(timeOf(state.step)),
       bandsOf,
+      // Bayrak kipinde ülkelerin içi bayrakla doldurulur; etiket yine toplam üretimdir.
+      flagOf: state.mode === "flag" ? (id) => `${base}flags/${id.toLowerCase()}.svg` : null,
       labelOf: (id) => shown(id)?.label ?? fmt.t.noData,
       ariaOf: (id) => `${nameOf(id)}: ${shown(id)?.full ?? fmt.t.noData}`,
     });
@@ -1061,6 +1068,7 @@ async function init() {
   });
   $("mode-generation").addEventListener("click", () => store.set({ mode: "generation" }));
   $("mode-price").addEventListener("click", () => store.set({ mode: "price" }));
+  $("mode-flag").addEventListener("click", () => store.set({ mode: "flag" }));
   $("view-map").addEventListener("click", () => store.set({ view: "map" }));
   $("view-table").addEventListener("click", () => store.set({ view: "table", hover: null }));
 
