@@ -147,7 +147,7 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
       }
       const { trade, notes } = convertTrade(body, startMs, STEPS, STEP_MINUTES);
       for (const note of notes) problems.push(`${zone}: ${note}`);
-      if (trade) zones[zone].trade = trade;
+      if (trade) zones[zone].trade = { ...trade, kind: "scheduled" };
       console.log(`  ${zone}  ticaret ${trade ? `${Object.keys(trade.partners).length} komşu` : "kullanılamadı"}`);
     }
   }
@@ -167,6 +167,12 @@ async function collectEpias(date, startMs, { extras }) {
   } catch (error) {
     return { zones: {}, problems: [`TR: ${error.message}`] };
   }
+  // Servis yanıt verdiği halde kullanılabilir değer çıkmazsa nedeni görülebilsin diye kayıt sayısı ve
+  // ilk kaydın alan adları (değerleri değil) not edilir.
+  const describe = (name, items) => {
+    const sample = items.find((item) => JSON.stringify(item).includes(date)) || items[0];
+    return `TR ${name}: kullanılabilir değer yok (${items.length} kayıt${sample ? `; örnek kayıt: ${JSON.stringify(sample).slice(0, 220)}` : ""})`;
+  };
   const get = async (name) => {
     try {
       return await epias.fetchDay(tgt, epias.SERVICES[name], date);
@@ -177,7 +183,7 @@ async function collectEpias(date, startMs, { extras }) {
   };
   const generationItems = await get("generation");
   if (!generationItems) return { zones: {}, problems };
-  const { generation, resolutionMinutes, notes } = epias.convertGeneration(generationItems, sourceIds, startMs, STEPS, STEP_MINUTES);
+  const { generation, resolutionMinutes, notes, international } = epias.convertGeneration(generationItems, sourceIds, startMs, STEPS, STEP_MINUTES);
   for (const note of notes) problems.push(`TR: ${note}`);
   if (!generation) return { zones: {}, problems };
   const zone = { generation, demand: new Array(STEPS).fill(null), resolutionMinutes };
@@ -187,12 +193,20 @@ async function collectEpias(date, startMs, { extras }) {
     const wind = await get("wind");
     const forecast = wind && epias.convertWind(wind, startMs, STEPS, STEP_MINUTES);
     if (forecast) Object.assign(zone, { forecast, forecastType: "ritm" });
+    else if (wind) problems.push(describe("wind", wind));
     const nominal = await get("nominal");
+    // Planlanan ticaret (nomine kapasite) yaklaşık iki ay gecikmeli yayımlanır; servis istenen gün yerine
+    // yayımlanmış son ayı döndürür. Gün için değer yoksa üretim servisindeki "Uluslararası" kalemi, yani
+    // gerçekleşen net alışveriş kullanılır (pozitif ithalat, negatif ihracat; Aralık 2026'da komşu ülke
+    // verisiyle karşılaştırılarak doğrulandı).
     const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
-    if (trade) zone.trade = trade;
+    if (trade) zone.trade = { ...trade, kind: "scheduled" };
+    else if (international) zone.trade = { net: international, partners: {}, kind: "actual" };
+    else if (nominal) problems.push(describe("nominal", nominal));
   }
   const filled = (values) => values.filter((v) => v !== null).length;
-  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`;
+  const tradeWord = !zone.trade ? "yok" : zone.trade.kind === "actual" ? "gerçekleşen" : "planlanan";
+  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${tradeWord}`;
   console.log(`  ${summary}`);
   annotate("notice", summary);
   return { zones: { TR: zone }, problems };

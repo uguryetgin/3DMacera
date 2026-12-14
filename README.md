@@ -79,11 +79,12 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 - Talep: saatlik gerçek zamanlı tüketim (kaynakta yaklaşık iki saat geriden gelir).
 - Rüzgâr tahmini: izlenebilen rüzgâr santrallerinin tahmini ve aynı santrallerin gerçekleşen üretimi
   (RİTM); Avrupa'daki gün öncesi tahminle aynı tür değildir.
-- Sınır ötesi ticaret: nomine kapasite servisindeki satış miktarı (ithalat) eksi alış miktarı (ihracat).
-  Komşu bazında döküm bu serviste yoktur.
-
-> Türkiye toplayıcısı servis dokümanına göre yazılmış ve örnek kayıtlarla sınanmıştır; gerçek servisle
-> ilk çalıştırmada doğrulanması gerekir.
+- Sınır ötesi alışveriş: planlanan ticaret (nomine kapasite) yaklaşık iki ay gecikmeli yayımlandığı için
+  güncel günlerde üretim servisindeki "Uluslararası" kalemi, yani **gerçekleşen** net alışveriş kullanılır
+  (pozitif ithalat, negatif ihracat). Komşu bazında döküm yoktur; Bulgaristan ve Yunanistan ile planlanan
+  alışveriş o ülkelerin grafiklerinde görülebilir.
+- Gerçek zamanlı üretim, lisanssız santralleri (özellikle çatı ve arazi güneşini) içermez; bu yüzden
+  Türkiye'de güneş payı olduğundan düşük, gündüz saatlerinde üretim talepten belirgin biçimde az görünür.
 
 ## Veri dosyası biçimi
 

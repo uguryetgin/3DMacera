@@ -140,7 +140,9 @@ export function convertGeneration(items, sourceIds, startMs, steps, stepMinutes)
   if (off > 0) notes.push(`${off} kayıtta sınıf toplamı servisin toplamıyla uyuşmuyor`);
   const filled = generation[sourceIds[0]].filter((v) => v !== null).length;
   if (filled < steps) notes.push(`${steps - filled}/${steps} adımda üretim verisi yok`);
-  return { generation, resolutionMinutes, notes };
+  // "Uluslararası" kalemi: gerçekleşen net sınır ötesi alışveriş (kaynağın işaretiyle, MW).
+  const international = toGrid(items, "hour", (item) => item.importExport, startMs, steps, stepMinutes).values;
+  return { generation, resolutionMinutes, notes, international: anyValue(international) ? international : null };
 }
 
 export function convertConsumption(items, startMs, steps, stepMinutes) {
