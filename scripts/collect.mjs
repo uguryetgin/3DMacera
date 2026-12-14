@@ -147,7 +147,7 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
       }
       const { trade, notes } = convertTrade(body, startMs, STEPS, STEP_MINUTES);
       for (const note of notes) problems.push(`${zone}: ${note}`);
-      if (trade) zones[zone].trade = trade;
+      if (trade) zones[zone].trade = { ...trade, kind: "scheduled" };
       console.log(`  ${zone}  ticaret ${trade ? `${Object.keys(trade.partners).length} komşu` : "kullanılamadı"}`);
     }
   }
@@ -195,14 +195,18 @@ async function collectEpias(date, startMs, { extras }) {
     if (forecast) Object.assign(zone, { forecast, forecastType: "ritm" });
     else if (wind) problems.push(describe("wind", wind));
     const nominal = await get("nominal");
+    // Planlanan ticaret (nomine kapasite) yaklaşık iki ay gecikmeli yayımlanır; servis istenen gün yerine
+    // yayımlanmış son ayı döndürür. Gün için değer yoksa üretim servisindeki "Uluslararası" kalemi, yani
+    // gerçekleşen net alışveriş kullanılır (pozitif ithalat, negatif ihracat; Aralık 2026'da komşu ülke
+    // verisiyle karşılaştırılarak doğrulandı).
     const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
-    if (trade) zone.trade = trade;
+    if (trade) zone.trade = { ...trade, kind: "scheduled" };
+    else if (international) zone.trade = { net: international, partners: {}, kind: "actual" };
     else if (nominal) problems.push(describe("nominal", nominal));
-    // Geçici denetim: "Uluslararası" kaleminin işaretini görmek için birkaç saatlik değer.
-    if (international) annotate("notice", `TR uluslararası (MW) 00,04,08,12,16,20: ${[0, 16, 32, 48, 64, 80].map((i) => international[i]).join(", ")}`);
   }
   const filled = (values) => values.filter((v) => v !== null).length;
-  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`;
+  const tradeWord = !zone.trade ? "yok" : zone.trade.kind === "actual" ? "gerçekleşen" : "planlanan";
+  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${tradeWord}`;
   console.log(`  ${summary}`);
   annotate("notice", summary);
   return { zones: { TR: zone }, problems };

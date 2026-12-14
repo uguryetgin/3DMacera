@@ -439,8 +439,9 @@ async function init() {
     const trade = data.trade;
     charts.trade.update({
       ...common,
-      key: `trade:${id}:${state.lang}`,
-      title: `${t.chartTrade} (${t.tradeAxis})`,
+      key: `trade:${id}:${state.lang}:${trade?.kind}`,
+      // Kaynağa göre planlanan ticaret ya da gerçekleşen alışveriş gösterilir.
+      title: `${trade?.kind === "actual" ? t.chartTradeActual : t.chartTrade} (${t.tradeAxis})`,
       series: trade ? [{ id: "net", label: t.netTrade, color: "#efefef", area: true, values: trade.net }] : [],
       empty: trade ? null : id ? t.noTrade : t.pickCountry,
     });
