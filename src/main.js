@@ -5,7 +5,7 @@ import { createMap } from "./map.js";
 import { createChart, niceStep } from "./chart.js";
 import { nightPolygon } from "./sun.js";
 import { createTimeline } from "./timeline.js";
-import { dayExtremes, directions, quantile } from "./events.js";
+import { dayExtremes, directions } from "./events.js";
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -98,6 +98,33 @@ async function init() {
 
   // --- Gün öncesi fiyat (EUR/MWh) ---
   const priceOf = (id, step) => day.zones[id]?.price?.eur?.[step] ?? null;
+
+  // Toplam kapsamları: null tüm ülkeler (Türkiye dahil), EX_TR Türkiye hariç, diğer değerler tek ülke.
+  // Türkiye verisi olan günlerde toplam ve ortalamalar iki kapsamla yan yana gösterilir.
+  const EX_TR = "-TR";
+  const hasTR = Boolean(day.zones.TR?.generation);
+  const listOf = (id) => (id === EX_TR ? zoneIds.filter((z) => z !== "TR") : id ? [id] : zoneIds);
+  // Ortalama fiyat, ülkelerin o günkü ortalama talebine göre ağırlıklıdır. Ağırlık günlük olduğu için
+  // talebi henüz yayımlanmamış saatlerde de (gün öncesi fiyat bütün gün bellidir) ortalama hesaplanır.
+  // Talep verisi olmayan ülke (ör. Danimarka) ortalamaya girmez.
+  const demandWeight = Object.fromEntries(
+    zoneIds.map((z) => {
+      const values = (day.zones[z]?.demand || []).filter((v) => v != null);
+      return [z, values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0];
+    }),
+  );
+  function weightedPrice(list, step) {
+    let sum = 0;
+    let weight = 0;
+    for (const z of list) {
+      const price = priceOf(z, step);
+      if (price == null || !demandWeight[z]) continue;
+      sum += price * demandWeight[z];
+      weight += demandWeight[z];
+    }
+    return weight > 0 ? Math.round((sum / weight) * 100) / 100 : null;
+  }
+  const weightedCount = (list) => list.filter((z) => day.zones[z]?.price && demandWeight[z]).length;
   // Renk sınıfları günün tüm fiyatlarına göre bir kez belirlenir; oynatma sırasında ölçek değişmez.
   // Tek renk, altı sınıf: koyu zeminde düşük fiyat koyu, yüksek fiyat açık mavidir.
   const PRICE_RAMP = ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7"];
@@ -134,7 +161,7 @@ async function init() {
     const key = `${id}:${step}`;
     if (!mixCache.has(key)) {
       // Değeri olmayan ülke ya da adım sıfır sayılmaz; "missing" olarak işaretlenir.
-      const ids = (id ? [id] : zoneIds).filter((z) => day.zones[z]?.generation[SOURCES[0].id][step] != null);
+      const ids = listOf(id).filter((z) => day.zones[z]?.generation?.[SOURCES[0].id][step] != null);
       const values = SOURCES.map((s) => ids.reduce((sum, z) => sum + day.zones[z].generation[s.id][step], 0));
       mixCache.set(key, { values, total: values.reduce((a, b) => a + b, 0), count: ids.length, missing: ids.length === 0 });
     }
@@ -349,42 +376,62 @@ async function init() {
   }
 
   // Sağ panel: seçili ülke, yoksa üzerine gelinen ülke, yoksa tüm ülkelerin toplamı.
-  function renderPanel(state) {
-    const id = state.selected || state.hover;
-    const mix = mixOf(id, state.step);
-    $("mix-scope").textContent = id ? nameOf(id) : `${fmt.t.total} · ${fmt.t.allZones(mix.count)}`;
-    $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000);
-
-    const bar = $("mix-bar");
-    const list = $("mix-list");
+  // Kaynak payları çubuğu; pay yazısı yalnızca bloğa rahatça sığıyorsa kalır.
+  function fillBar(bar, mix) {
     bar.replaceChildren();
-    list.replaceChildren();
     const summary = [];
     SOURCES.forEach((source, i) => {
       const value = mix.values[i];
       const share = mix.total > 0 ? value / mix.total : 0;
       const text = `${sourceName(source)}: ${fmt.mw.format(value)} MW (${fmt.pct.format(share)})`;
       summary.push(text);
-      if (value > 0) {
-        const block = make("span", "seg");
-        block.append(make("span", "", fmt.pct.format(share)));
-        block.style.setProperty("flex-grow", String(value));
-        block.style.setProperty("background-color", source.color);
-        block.style.setProperty("color", source.ink);
-        block.title = text;
-        bar.append(block);
-      }
-      const row = make("li", value > 0 ? "" : "is-zero");
-      const shown = mix.missing ? "—" : `${fmt.mw.format(value)} MW`;
-      row.append(swatch(source.color), make("span", "mix-name", sourceName(source)), make("span", "mix-value", shown));
-      list.append(row);
+      if (value <= 0) return;
+      const block = make("span", "seg");
+      block.append(make("span", "", fmt.pct.format(share)));
+      block.style.setProperty("flex-grow", String(value));
+      block.style.setProperty("background-color", source.color);
+      block.style.setProperty("color", source.ink);
+      block.title = text;
+      bar.append(block);
     });
     bar.setAttribute("aria-label", mix.missing ? fmt.t.noData : summary.join("; "));
-    // Pay yazısı yalnızca bloğa rahatça sığıyorsa kalır; sığmayan değer listede ve tabloda durur.
     for (const block of bar.children) {
       const text = block.firstElementChild;
       if (text && text.offsetWidth + 12 > block.clientWidth) text.remove();
     }
+  }
+
+  function renderPanel(state) {
+    const { t } = fmt;
+    const id = state.selected || state.hover;
+    const mix = mixOf(id, state.step);
+    // Ülke seçili değilken toplam, Türkiye dahil ve hariç olarak iki kez verilir.
+    const both = !id && hasTR;
+    const mixEx = both ? mixOf(EX_TR, state.step) : null;
+    $("mix-scope").textContent = id ? nameOf(id) : `${t.total} · ${t.allZones(mix.count)}${both ? ` · ${t.withTR}` : ""}`;
+    $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000);
+    fillBar($("mix-bar"), mix);
+    $("mix-ex").hidden = !both;
+    if (both) {
+      $("mix-ex-label").textContent = `${t.withoutTR} · ${t.allZones(mixEx.count)}`;
+      $("mix-ex-total").textContent = mixEx.missing ? "—" : fmt.gw.format(mixEx.total / 1000);
+      fillBar($("mix-bar-ex"), mixEx);
+    }
+
+    const list = $("mix-list");
+    list.replaceChildren();
+    SOURCES.forEach((source, i) => {
+      const value = mix.values[i];
+      const row = make("li", value > 0 ? "" : "is-zero");
+      const shown = mix.missing ? "—" : `${fmt.mw.format(value)} MW`;
+      row.append(swatch(source.color), make("span", "mix-name", sourceName(source)), make("span", "mix-value", shown));
+      if (both) {
+        const cell = make("span", "mix-value mix-ex-value", mixEx.missing ? "—" : `${fmt.mw.format(mixEx.values[i])} MW`);
+        cell.title = t.withoutTR;
+        row.append(cell);
+      }
+      list.append(row);
+    });
   }
 
   // Tablo görünümü: haritadaki her değere fare gerekmeden ulaşılır.
@@ -396,6 +443,19 @@ async function init() {
     const thead = make("thead");
     thead.append(head);
     const tbody = make("tbody");
+    // Ortalama satırları: Türkiye dahil ve hariç, talebe göre ağırlıklı
+    const scopes = hasTR ? [[null, t.withTR], [EX_TR, t.withoutTR]] : [[null, null]];
+    for (const [scope, word] of scopes) {
+      const value = weightedPrice(listOf(scope), state.step);
+      const tr = make("tr", "is-total");
+      tr.append(
+        make("th", "", word ? t.avgRow(word) : t.avgPrice),
+        make("td", "num", value == null ? "—" : fmt.price.format(value)),
+        make("td", "num", ""),
+        make("td", "", `${t.avgPriceNote} · ${t.allZones(weightedCount(listOf(scope)))}`),
+      );
+      tbody.append(tr);
+    }
     const rows = zoneIds
       .map((id) => ({ id, value: priceOf(id, state.step) }))
       .sort((a, b) => (a.value == null) - (b.value == null) || b.value - a.value);
@@ -431,6 +491,15 @@ async function init() {
     const thead = make("thead");
     thead.append(head);
     const tbody = make("tbody");
+    const totals = hasTR ? [[null, fmt.t.withTR], [EX_TR, fmt.t.withoutTR]] : [[null, null]];
+    for (const [scope, word] of totals) {
+      const mix = mixOf(scope, state.step);
+      const tr = make("tr", "is-total");
+      const cell = (value) => make("td", "num", mix.missing ? "—" : fmt.mw.format(value));
+      tr.append(make("th", "", word ? fmt.t.totalRow(word) : fmt.t.total), cell(mix.total));
+      for (const value of mix.values) tr.append(cell(value));
+      tbody.append(tr);
+    }
     const rows = zoneIds
       .map((id) => ({ id, mix: mixOf(id, state.step) }))
       .sort((a, b) => a.mix.missing - b.mix.missing || b.mix.total - a.mix.total);
@@ -487,7 +556,7 @@ async function init() {
   const seriesCache = new Map();
   function daySeries(id) {
     if (seriesCache.has(id)) return seriesCache.get(id);
-    const list = id ? [id] : zoneIds;
+    const list = listOf(id);
     const generation = SOURCES.map((s) => sumOver(list, (z, i) => day.zones[z]?.generation[s.id][i]));
     // Talep grafiği yalnızca talep verisi olan ülkeleri sayar; üretim de aynı ülkeler üzerinden toplanır.
     const withDemand = list.filter((z) => day.zones[z]?.demand?.some((v) => v != null));
@@ -521,7 +590,7 @@ async function init() {
       demandGeneration: sumMembers(totalOf),
       wind,
       solar,
-      trade: id ? day.zones[id]?.trade || null : null,
+      trade: id && id !== EX_TR ? day.zones[id]?.trade || null : null,
       // Grafiklerde boşluğun üzerine gelince gösterilen not
       notes: {
         generation: gapNote(generation),
@@ -554,6 +623,12 @@ async function init() {
     const titled = (text, count) => (scope || !count ? text : `${text} · ${t.allZones(count)}`);
     const hasAny = (values) => values.some((v) => v != null);
     const source = (sourceId) => SOURCES.find((s) => s.id === sourceId);
+    // Ülke seçili değilken her toplam Türkiye dahil (düz) ve hariç (kesikli) olarak yan yana verilir.
+    const both = !id && hasTR;
+    const ex = both ? daySeries(EX_TR) : null;
+    const tag = (label, word) => (both ? `${label} · ${word}` : label);
+    const totalOf = (generation) =>
+      stepList.map((i) => (generation.every((g) => g.values[i] != null) ? generation.reduce((sum, g) => sum + g.values[i], 0) : null));
 
     charts.generation.update({
       ...common,
@@ -562,12 +637,21 @@ async function init() {
       stacked: true,
       noteAt: data.notes.generation,
       series: SOURCES.map((s, i) => ({ id: s.id, label: sourceName(s), color: s.color, values: data.generation[i].values })),
+      overlay: both ? [{ id: "totalEx", label: `${t.total} · ${t.withoutTR}`, color: "#efefef", dash: true, values: totalOf(ex.generation) }] : [],
+      legend: both ? [{ label: `${t.total} · ${t.withoutTR}`, color: "#efefef", dash: true }] : null,
+      tipExtra: both ? (at) => [{ label: `${t.total} · ${t.withTR}`, value: totalOf(data.generation)[at] }] : null,
       empty: hasAny(data.generation[0].values) ? null : t.noData,
     });
 
     const demandSeries = [
-      { id: "generation", label: t.generation, color: "#9c9c9c", area: true, values: data.demandGeneration },
-      { id: "demand", label: t.demand, color: "#efefef", values: data.demand },
+      { id: "generation", label: tag(t.generation, t.withTR), color: "#9c9c9c", area: true, values: data.demandGeneration },
+      { id: "demand", label: tag(t.demand, t.withTR), color: "#efefef", values: data.demand },
+      ...(both
+        ? [
+            { id: "generationEx", label: `${t.generation} · ${t.withoutTR}`, color: "#9c9c9c", dash: true, values: ex.demandGeneration },
+            { id: "demandEx", label: `${t.demand} · ${t.withoutTR}`, color: "#efefef", dash: true, values: ex.demand },
+          ]
+        : []),
     ];
     charts.demand.update({
       ...common,
@@ -579,22 +663,23 @@ async function init() {
       empty: hasAny(data.demand) ? null : t.noData,
     });
 
-    // Fiyat: seçili ülkenin fiyatı; ülke seçili değilken fiyatı olan ülkelerin ortancası.
-    const priced = zoneIds.filter((z) => day.zones[z]?.price);
-    const medianAt = (i) => {
-      const here = priced.map((z) => priceOf(z, i)).filter((v) => v != null).sort((a, b) => a - b);
-      if (here.length < Math.max(1, priced.length / 2)) return null;
-      const mid = here.length >> 1;
-      return here.length % 2 ? here[mid] : Math.round(((here[mid - 1] + here[mid]) / 2) * 100) / 100;
-    };
-    const priceValues = id ? stepList.map((i) => priceOf(id, i)) : stepList.map(medianAt);
+    // Fiyat: seçili ülkenin fiyatı; ülke seçili değilken talebe göre ağırlıklı ortalama (Türkiye dahil ve hariç).
+    const priceValues = id ? stepList.map((i) => priceOf(id, i)) : stepList.map((i) => weightedPrice(zoneIds, i));
+    const priceSeries = [{ id: "price", label: id ? t.priceWord : tag(t.avgPrice, t.withTR), color: "#efefef", values: priceValues }];
+    if (both) {
+      const values = stepList.map((i) => weightedPrice(listOf(EX_TR), i));
+      priceSeries.push({ id: "priceEx", label: `${t.avgPrice} · ${t.withoutTR}`, color: "#efefef", dash: true, values });
+    }
     charts.price.update({
       ...common,
       key: `price:${id}:${state.lang}`,
-      title: id ? t.chartPrice : `${t.medianPrice} · ${t.allZones(priced.length)}`,
+      title: id ? t.chartPrice : `${t.avgPrice} · ${t.allZones(weightedCount(zoneIds))}`,
       unit: "EUR/MWh",
       format: (v) => `${fmt.price.format(v)} EUR/MWh`,
-      series: [{ id: "price", label: id ? t.priceWord : t.medianPrice, color: "#efefef", values: priceValues }],
+      series: priceSeries,
+      legend: both ? priceSeries : null,
+      // Ortalamanın nasıl hesaplandığı ipucunda yazılır.
+      noteAt: id ? null : () => t.avgPriceNote,
       empty: hasAny(priceValues) ? null : t.noPrice,
     });
 
@@ -622,6 +707,23 @@ async function init() {
       title: titled(t.chartForecast, Math.max(data.wind.count, data.solar.count)),
       noteAt: data.notes.forecast,
       series: forecastSeries,
+      // Türkiye hariç değerler çizgi olarak değil, ipucunda ayrı satırlarda verilir (grafik kalabalıklaşmasın).
+      tipExtra: both
+        ? (at) => [
+            ...(ex.wind.count > 0
+              ? [
+                  { label: `${sourceName(wind)} · ${t.actual} · ${t.withoutTR}`, value: ex.wind.actual[at] },
+                  { label: `${sourceName(wind)} · ${forecastWord} · ${t.withoutTR}`, value: ex.wind.forecast[at] },
+                ]
+              : []),
+            ...(ex.solar.count > 0
+              ? [
+                  { label: `${sourceName(solar)} · ${t.actual} · ${t.withoutTR}`, value: ex.solar.actual[at] },
+                  { label: `${sourceName(solar)} · ${forecastWord} · ${t.withoutTR}`, value: ex.solar.forecast[at] },
+                ]
+              : []),
+          ]
+        : null,
       legend: [
         ...(data.wind.count > 0 ? [{ label: sourceName(wind), color: wind.color }] : []),
         ...(data.solar.count > 0 ? [{ label: sourceName(solar), color: solar.color }] : []),
@@ -672,6 +774,106 @@ async function init() {
       list.append(item);
     }
     partnersBox.append(list);
+  }
+
+  // --- Türkiye kıyası ---
+  // Ülke seçili değilken (ya da Türkiye seçiliyken) Türkiye, Türkiye hariç Avrupa ile; başka bir ülke
+  // seçiliyken o ülkeyle karşılaştırılır. Fareyle bir ülkenin üzerine gelmek kıyası değiştirmez.
+  const compareChart = hasTR ? createChart($("compare-chart"), { onScrub }) : null;
+  const RENEWABLE = ["hydro", "wind", "solar"];
+  const FOSSIL = ["gas", "coal"];
+  const shareOf = (mix, ids) =>
+    mix.missing || mix.total <= 0 ? null : SOURCES.reduce((sum, source, i) => sum + (ids.includes(source.id) ? mix.values[i] : 0), 0) / mix.total;
+
+  function renderCompare(state) {
+    $("compare").hidden = !hasTR;
+    if (!hasTR) return;
+    const { t } = fmt;
+    const step = state.step;
+    const other = state.selected && state.selected !== "TR" ? state.selected : null;
+    const otherName = other ? nameOf(other) : t.europe;
+    const otherScope = other ?? EX_TR;
+    const trMix = mixOf("TR", step);
+    const otherMix = mixOf(otherScope, step);
+    const otherPriceAt = (i) => (other ? priceOf(other, i) : weightedPrice(listOf(EX_TR), i));
+    const trPrice = priceOf("TR", step);
+    const otherPrice = otherPriceAt(step);
+    const lira = day.zones.TR.price?.try?.[step] ?? null;
+    const demandAt = (scope) => (scope === EX_TR ? daySeries(EX_TR).demand[step] : day.zones[scope]?.demand?.[step] ?? null);
+    const eur = (v) => (v == null ? "—" : fmt.price.format(v));
+    const pct = (v) => (v == null ? "—" : fmt.pct.format(v));
+    const gw = (v) => (v == null ? "—" : fmt.gw.format(v / 1000));
+
+    $("compare-title").textContent = t.compareTitle(otherName);
+    $("compare-scope").textContent = other ? "" : t.europeScope(otherMix.count);
+
+    const head = make("tr");
+    head.append(make("th", "", ""), make("th", "", nameOf("TR")), make("th", "", otherName));
+    const thead = make("thead");
+    thead.append(head);
+    const tbody = make("tbody");
+    const rows = [
+      [`${t.priceWord} (EUR/MWh)`, eur(trPrice), eur(otherPrice), lira == null ? null : `${fmt.price.format(lira)} TL/MWh`],
+      [t.renewShare, pct(shareOf(trMix, RENEWABLE)), pct(shareOf(otherMix, RENEWABLE))],
+      [t.fossilShare, pct(shareOf(trMix, FOSSIL)), pct(shareOf(otherMix, FOSSIL))],
+      [`${t.demand} (GW)`, gw(demandAt("TR")), gw(demandAt(otherScope))],
+    ];
+    for (const [label, mine, theirs, sub] of rows) {
+      const tr = make("tr");
+      const cell = make("td", "", mine);
+      if (sub) cell.append(make("span", "sub", sub));
+      tr.append(make("th", "", label), cell, make("td", "", theirs));
+      tbody.append(tr);
+    }
+    $("compare-table").replaceChildren(thead, tbody);
+
+    // Fiyat farkı: karşı fiyat pozitifse yüzde olarak, değilse (sıfır ya da eksi fiyat) EUR/MWh olarak.
+    let diff = "";
+    if (trPrice != null && otherPrice != null) {
+      const gap = trPrice - otherPrice;
+      if (Math.abs(gap) < 0.05) diff = t.priceSame;
+      else {
+        const amount = `${fmt.price.format(Math.abs(gap))} EUR/MWh`;
+        diff = otherPrice > 0 ? `${t.priceDiff(fmt.pct.format(Math.abs(gap) / otherPrice), gap < 0)} (${amount})` : t.priceDiff(amount, gap < 0);
+      }
+    }
+    $("compare-diff").textContent = diff;
+    $("compare-diff").hidden = !diff;
+
+    const bars = $("compare-bars");
+    bars.replaceChildren();
+    for (const [label, mix] of [[nameOf("TR"), trMix], [otherName, otherMix]]) {
+      const bar = make("div", "segbar segbar-thin");
+      bar.setAttribute("role", "img");
+      bars.append(make("span", "", label), bar);
+      fillBar(bar, mix);
+    }
+
+    const trSeries = stepList.map((i) => priceOf("TR", i));
+    const otherSeries = stepList.map(otherPriceAt);
+    const series = [
+      { id: "tr", label: nameOf("TR"), color: "#efefef", values: trSeries },
+      { id: "other", label: otherName, color: "#9c9c9c", dash: true, values: otherSeries },
+    ];
+    compareChart.update({
+      key: `compare:${other}:${state.lang}`,
+      stepCount,
+      stepMinutes: day.meta.stepMinutes,
+      cursor: step,
+      timeLabel: (i) => fmt.clock.format(timeOf(i)),
+      axisNumber: fmt.axis,
+      tableWord: t.table,
+      chartWord: t.chartWord,
+      timeHeader: t.timeLabel,
+      title: t.chartCompare(otherName),
+      unit: "EUR/MWh",
+      format: (v) => `${fmt.price.format(v)} EUR/MWh`,
+      series,
+      legend: series,
+      noteAt: other ? null : () => t.avgPriceNote,
+      empty: trSeries.some((v) => v != null) || otherSeries.some((v) => v != null) ? null : t.noPrice,
+    });
+    $("compare-note").textContent = t.trSolarNote;
   }
 
   // Gün seçici: dizindeki günler (en yenisi üstte) ve önceki/sonraki düğmeleri. Gün değişince sayfa o
@@ -751,7 +953,10 @@ async function init() {
       }));
     // Süren günde, şeridin son verisinden şimdiye kadarki kısım "veri bekleniyor" olarak taranır.
     const nowStep = day.meta.partial ? Math.min(stepCount - 1, Math.floor((Date.now() - startMs) / stepMs)) : null;
-    const lane = (laneId, label, color, values, events, format, { noteAt, ...extra } = {}) => {
+    // Ülke seçili değilken şeritler Türkiye hariç değeri de verir: soluk ikinci çizgi ve değerin altında satır.
+    const both = !id && hasTR;
+    const ex = both ? daySeries(EX_TR) : null;
+    const lane = (laneId, label, color, values, events, format, { noteAt, alt, altFormat = format, ...extra } = {}) => {
       const last = values.findLastIndex((v) => v != null);
       const pending = nowStep != null && last >= 0 && last < nowStep ? { from: last + 1, to: nowStep } : null;
       return {
@@ -759,21 +964,29 @@ async function init() {
         // Fareyle gelinen boşluğun nedeni: eksik ülke verisi ya da henüz yayımlanmamış veri.
         noteAt: (step) => noteAt?.(step) ?? (pending && step >= pending.from && step <= pending.to ? t.pendingData : null),
         valueText: (step) => (values[step] == null ? "—" : format(values[step])),
+        alt: alt || null,
+        altText: alt ? (step) => `${t.withoutTR}: ${alt[step] == null ? "—" : altFormat(alt[step])}` : null,
         ...extra,
       };
     };
 
     // Fiyat: seçili ülke ya da ortanca
     const priced = zoneIds.filter((z) => day.zones[z]?.price);
-    const priceValues = id
-      ? stepList.map((i) => priceOf(id, i))
-      : stepList.map((i) => quantile(priced.map((z) => priceOf(z, i)), 0.5));
+    // Ülke seçili değilken talebe göre ağırlıklı ortalama fiyat
+    const priceValues = id ? stepList.map((i) => priceOf(id, i)) : stepList.map((i) => weightedPrice(zoneIds, i));
+    const priceAlt = both ? stepList.map((i) => weightedPrice(listOf(EX_TR), i)) : null;
     // Fiyat farkı: her adımda en pahalı ile en ucuz ülke
     const ends = stepList.map((i) => {
       const here = priced.map((z) => ({ zone: z, value: priceOf(z, i) })).filter((p) => p.value != null).sort((a, b) => a.value - b.value);
       return here.length >= 2 ? { low: here[0], high: here[here.length - 1] } : null;
     });
     const spread = ends.map((e) => (e ? Math.round((e.high.value - e.low.value) * 100) / 100 : null));
+    const spreadAlt = both
+      ? stepList.map((i) => {
+          const here = priced.filter((z) => z !== "TR").map((z) => priceOf(z, i)).filter((v) => v != null);
+          return here.length >= 2 ? Math.round((Math.max(...here) - Math.min(...here)) * 100) / 100 : null;
+        })
+      : null;
     const gapEvents = dayExtremes(spread, { low: false }).map((event) => {
       const at = ends[event.peak];
       return {
@@ -797,11 +1010,11 @@ async function init() {
     });
 
     const lanes = [
-      lane("price", id ? t.priceWord : t.medianPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice, fitEvents: true }),
-      lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice, fitEvents: true }),
-      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw, { noteAt: data.notes.wind, fitEvents: true }),
-      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { low: false }) : [], gw, { zeroBased: true, noteAt: data.notes.solar, fitEvents: true }),
-      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand, fitEvents: true }),
+      lane("price", id ? t.priceWord : t.avgPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice, fitEvents: true, alt: priceAlt, altFormat: (v) => fmt.price.format(v) }),
+      lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice, fitEvents: true, alt: spreadAlt, altFormat: (v) => fmt.price.format(v) }),
+      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw, { noteAt: data.notes.wind, fitEvents: true, alt: ex?.generation[sourceAt("wind")].values }),
+      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { low: false }) : [], gw, { zeroBased: true, noteAt: data.notes.solar, fitEvents: true, alt: ex?.generation[sourceAt("solar")].values }),
+      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand, fitEvents: true, alt: ex?.demand }),
       lane("trade", `${t.laneTrade} · ${nameOf(tradeZone)}`, INK, net, tradeEvents, (v) => `${fmt.mw.format(Math.abs(v))} MW ${v > 0 ? t.importWord : v < 0 ? t.exportWord : ""}`.trim(), { zeroBased: true }),
     ];
     timelineCache.set(cacheKey, lanes);
@@ -828,6 +1041,7 @@ async function init() {
     renderTime(state);
     renderMap(state);
     renderPanel(state);
+    renderCompare(state);
     renderCharts(state);
     renderTimeline(state);
     if (state.view === "table") renderTable(state);

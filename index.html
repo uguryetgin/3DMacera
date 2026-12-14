@@ -61,12 +61,25 @@
           <p class="scope" id="mix-scope"></p>
           <p class="stat"><span id="mix-total"></span> <span class="unit">GW</span></p>
           <div class="segbar" id="mix-bar" role="img"></div>
+          <div class="mix-ex" id="mix-ex" hidden>
+            <p class="scope"><span id="mix-ex-label"></span> · <strong id="mix-ex-total"></strong> GW</p>
+            <div class="segbar segbar-thin" id="mix-bar-ex" role="img"></div>
+          </div>
           <details class="mix-details">
             <summary id="mix-summary"></summary>
             <ul class="mix-list" id="mix-list"></ul>
           </details>
           <p class="hint" id="hint"></p>
         </div>
+        <section class="compare" id="compare" aria-live="polite" hidden>
+          <h2 id="compare-title"></h2>
+          <p class="scope" id="compare-scope"></p>
+          <table class="compare-table" id="compare-table"></table>
+          <p class="compare-diff" id="compare-diff"></p>
+          <div class="compare-bars" id="compare-bars"></div>
+          <div id="compare-chart"></div>
+          <p class="hint" id="compare-note"></p>
+        </section>
         <div class="charts" id="charts"></div>
       </aside>
     </main>

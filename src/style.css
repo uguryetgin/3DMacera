@@ -884,3 +884,109 @@ tr.is-missing {
   background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0 3px, transparent 3px 7px);
   pointer-events: none;
 }
+
+/* Grafik ipucunda çizgisi olmayan ek satırlar (ör. Türkiye hariç) */
+.key-none {
+  width: 12px;
+  flex: none;
+}
+.tip-extra {
+  color: var(--ink-2);
+}
+
+/* Türkiye hariç toplam (üretim karışımının altında) */
+.mix-ex {
+  margin-top: 8px;
+}
+.mix-ex .scope {
+  margin-bottom: 4px;
+}
+.mix-ex strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.segbar-thin {
+  height: 14px;
+}
+.segbar-thin .seg {
+  font-size: 0;
+}
+.mix-ex-value {
+  min-width: 72px;
+  text-align: right;
+  color: var(--ink-2);
+}
+
+/* Türkiye kıyası */
+.compare {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.compare h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.compare-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.compare-table th,
+.compare-table td {
+  padding: 4px 0;
+  border-top: 1px solid var(--hairline);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.compare-table th:first-child {
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.compare-table thead th {
+  border-top: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.compare-table thead th:first-child {
+  color: var(--ink-2);
+}
+.compare-table .sub {
+  display: block;
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.compare-diff {
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+.compare-bars {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* Tablolarda toplam ve ortalama satırları */
+#table tr.is-total th,
+#table tr.is-total td {
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* Zaman çizelgesinde Türkiye hariç ikinci seri */
+.tl-spark .tl-spark-alt {
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  opacity: 0.55;
+}
+.tl-value-alt {
+  color: var(--ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
