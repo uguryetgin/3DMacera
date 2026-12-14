@@ -248,9 +248,12 @@ async function init() {
     document.documentElement.lang = state.lang;
     document.title = t.title;
     $("title").textContent = t.title;
-    // Rozet: örnek veri uyarısı ya da süren gün için son veri alım saati.
-    $("sample-badge").hidden = !(day.meta.sample || day.meta.partial);
-    $("sample-badge").textContent = day.meta.sample ? t.sample : `${t.live} ${fmt.clock.format(Date.parse(day.meta.collectedAt))}`;
+    // Rozet: örnek veri uyarısı; süren gün ya da bitmiş ama henüz kesinleşmemiş gün için son veri alım saati.
+    const notFinal = !day.meta.sample && !day.meta.partial && day.meta.final === false;
+    $("sample-badge").hidden = !(day.meta.sample || day.meta.partial || notFinal);
+    $("sample-badge").textContent = day.meta.sample
+      ? t.sample
+      : `${notFinal ? t.notFinal : t.live} ${fmt.clock.format(Date.parse(day.meta.collectedAt))}`;
     $("time-zone").textContent = t.timeZone;
     $("time").setAttribute("aria-label", t.timeLabel);
     $("mode-generation").textContent = t.modeGeneration;

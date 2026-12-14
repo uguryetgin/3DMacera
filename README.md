@@ -75,6 +75,8 @@ kesinleşince ve elle çalışır:
 2. Süren günün üretim ve talebini günceller; tahmin, ticaret ve fiyat günde bir kez çekilir. Süren gün depoya
    kaydedilmez, yalnızca yayımlanır (her saat kayıt birikmesin diye).
 3. Siteyi derler ve GitHub Pages'e yayımlar.
+4. Kesinleştirilecek gün varsa "Geçmiş günleri kesinleştir" iş akışını başlatır. GitHub zamanlanmış
+   çalışmaları geciktirebildiği ya da atlayabildiği için, günlerin kaydedilmesi zamanlamaya bağlı kalmaz.
 
 **`.github/workflows/finalize.yml`** ("Geçmiş günleri kesinleştir") saatte bir çalışır. Son 7 günden bitmiş
 olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olarak toplar ve her birini ayrı ayrı depoya

@@ -13,6 +13,8 @@
 //   --live           süren günler: bugün ve, henüz kesinleşmediyse, dün
 //   --index          yalnızca public/data/index.json dosyasını klasördeki günlerden yeniden kurar
 //   --finalize=N     son N günden, bitmiş olup dosyası kesinleşmemiş olanlar (--max=M ile en çok M gün)
+//   --pending=N      hiçbir şey toplamaz; son N günden kesinleştirilecek ya da tamamlanacak gün sayısını yazar
+//                    (yayın iş akışı, gerekirse kesinleştirme iş akışını başlatmak için kullanır)
 //   --source=...     all ya da virgülle ayrılmış kaynaklar (energy-charts, epias, energinet, neso): yalnızca
 //                    bunlar güncellenir, diğerlerinin verisi korunur
 //   --extras=...     on | off | auto: tahmin ve ticaret. "auto" bunları günde bir kez çeker, sonraki
@@ -563,7 +565,12 @@ const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);
 const yesterdayOpen = !(existsSync(dayFile(yesterdayDate)) && JSON.parse(readFileSync(dayFile(yesterdayDate))).meta.final);
 const dates = [...explicit, ...pending, ...(live && yesterdayOpen ? [yesterdayDate] : []), ...(today ? [todayDate] : [])];
-if (args.includes("--index")) {
+const pendingArg = Number(value("pending") || 0);
+if (pendingArg > 0) {
+  const waiting = [...pendingDays(pendingArg), ...patchDays(pendingArg).map((patch) => patch.date)];
+  console.error(`Kesinleştirilecek ya da tamamlanacak günler: ${waiting.length ? waiting.join(", ") : "yok"}`);
+  console.log(waiting.length);
+} else if (args.includes("--index")) {
   updateIndex();
 } else if (dates.length === 0 && patches.length === 0) {
   if (finalize > 0) {
