@@ -46,6 +46,10 @@ const sourceIds = SOURCES.map((s) => s.id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isoMinute = (ms) => new Date(ms).toISOString().slice(0, 16) + "Z";
 const codeOf = (zone) => API_CODE[zone] || zone.toLowerCase();
+// GitHub Actions'ta çalışırken özet ve notlar iş akışı sayfasında "annotation" olarak da görünür.
+const annotate = (level, message) => {
+  if (process.env.GITHUB_ACTIONS === "true") console.log(`::${level}::${String(message).replace(/\r?\n/g, " ")}`);
+};
 
 // Hız sınırı uç nokta başına ayrıdır; her uç nokta için son istek zamanı tutulur.
 // Dönüş: { body } | { missing: true } (kaynakta veri yok) | { error }
@@ -188,7 +192,9 @@ async function collectEpias(date, startMs, { extras }) {
     if (trade) zone.trade = trade;
   }
   const filled = (values) => values.filter((v) => v !== null).length;
-  console.log(`  TR  üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`);
+  const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`;
+  console.log(`  ${summary}`);
+  annotate("notice", summary);
   return { zones: { TR: zone }, problems };
 }
 
@@ -222,8 +228,12 @@ async function collectDay(date, options) {
     attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
     updated++;
   }
-  for (const problem of problems) console.log(`  not: ${problem}`);
+  for (const problem of problems) {
+    console.log(`  not: ${problem}`);
+    annotate("warning", problem);
+  }
   if (updated === 0) {
+    annotate("error", `${date}: hiçbir kaynak güncellenemedi`);
     console.log(`${date}: hiçbir kaynak güncellenemedi, dosya değiştirilmedi`);
     return false;
   }

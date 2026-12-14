@@ -52,10 +52,14 @@ export async function fetchDay(tgt, service, date) {
   // Bitiş anı olarak önce günün sonu denenir; servis yalnızca gün başını kabul ediyorsa ona düşülür.
   let response = await call(`${date}T23:59:59+03:00`);
   if (response.status === 400) response = await call(`${date}T00:00:00+03:00`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    // Hata ayıklama için yanıtın başı eklenir; bilet değeri geçiyorsa gizlenir.
+    const text = (await response.text().catch(() => "")).split(tgt).join("***").replace(/\s+/g, " ").slice(0, 200);
+    throw new Error(`HTTP ${response.status}${text ? ` — ${text}` : ""}`);
+  }
   const json = await response.json();
   const items = json.items ?? json.body?.items;
-  if (!Array.isArray(items)) throw new Error("yanıtta kayıt listesi (items) yok");
+  if (!Array.isArray(items)) throw new Error(`yanıtta kayıt listesi (items) yok; alanlar: ${Object.keys(json).join(", ")}`);
   return items;
 }
 
