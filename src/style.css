@@ -386,7 +386,7 @@ button:focus-visible,
   color: var(--ink-2);
 }
 .stat {
-  margin: 12px 0;
+  margin: 8px 0 10px;
   font-size: 34px;
   font-weight: 600;
   line-height: 1.1;
@@ -412,9 +412,22 @@ button:focus-visible,
   font-weight: 600;
   white-space: nowrap;
 }
+/* Kaynak listesi katlanır; grafikler panelin üst kısmında kalsın diye varsayılan olarak kapalıdır. */
+.mix-details {
+  margin-top: 10px;
+}
+.mix-details summary {
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mix-details summary:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
 .mix-list {
   list-style: none;
-  margin: 14px 0 0;
+  margin: 6px 0 0;
   padding: 0;
 }
 .mix-list li {
@@ -434,7 +447,7 @@ button:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 .hint {
-  margin: 14px 0 0;
+  margin: 8px 0 0;
   color: var(--ink-2);
   font-size: 12px;
 }

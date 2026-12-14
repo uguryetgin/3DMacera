@@ -235,6 +235,7 @@ async function init() {
     $("lang").setAttribute("aria-label", t.langLabel);
     $("map").setAttribute("aria-label", t.mapLabel);
     $("mix-title").textContent = t.mix;
+    $("mix-summary").textContent = t.mixDetails;
     $("hint").textContent = t.hint;
     renderFooter();
     $("map-wrap").hidden = state.view !== "map";
