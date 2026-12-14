@@ -2,6 +2,7 @@
 // ve fare/klavye etkileşimi. Dış sunucuya (harita karosu, yazı tipi) ihtiyaç duymaz.
 import { geoAzimuthalEqualArea, geoPath } from "d3-geo";
 import { shapeProfile, bandCuts } from "./bands.js";
+import { MAP_ROTATE, BASEMAP } from "./config.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const GAP = 2; // bantlar ve ülkeler arasında zemin renginde boşluk (px)
@@ -33,11 +34,24 @@ export function createMap(svg, geo, handlers) {
 
     // Avrupa merkezli eşit alanlı izdüşüm: kuzey ülkeleri olduğundan büyük görünmez.
     const projection = geoAzimuthalEqualArea()
-      .rotate([-15, -52])
+      .rotate(MAP_ROTATE)
       .fitExtent([[16, 16], [width - 16, height - 16]], geo.zones);
     const path = geoPath(projection);
     pathFor = path;
 
+    // Uydu zemini: izdüşüme göre önceden hazırlanmış tek görsel; yalnızca ölçeklenip ötelenir.
+    if (geo.basemapUrl) {
+      const k = projection.scale();
+      const [tx, ty] = projection.translate();
+      const [bx0, by0, bx1, by1] = BASEMAP.frame;
+      const image = node(
+        "image",
+        { class: "basemap", href: geo.basemapUrl, x: bx0 * k + tx, y: by0 * k + ty, width: (bx1 - bx0) * k, height: (by1 - by0) * k, preserveAspectRatio: "none" },
+        svg,
+      );
+      // Görsel yüklenemezse düz kara çizimine dönülür.
+      image.addEventListener("error", () => svg.classList.add("no-basemap"));
+    } else svg.classList.add("no-basemap");
     node("path", { class: "land", d: path(geo.land) }, svg);
     const defs = node("defs", {}, svg);
     const bandLayer = node("g", {}, svg);

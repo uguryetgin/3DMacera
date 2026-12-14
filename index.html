@@ -30,6 +30,7 @@
     </header>
 
     <main class="layout">
+      <div class="main-col">
       <section class="card map-card">
         <div class="map-wrap" id="map-wrap">
           <svg id="map" role="group"></svg>
@@ -48,6 +49,11 @@
         </div>
         <div class="legend" id="legend"></div>
       </section>
+      <section class="card timeline-card">
+        <h2 id="timeline-title"></h2>
+        <div id="timeline"></div>
+      </section>
+      </div>
 
       <aside class="card panel" id="panel">
         <div id="mix" aria-live="polite">
@@ -55,7 +61,10 @@
           <p class="scope" id="mix-scope"></p>
           <p class="stat"><span id="mix-total"></span> <span class="unit">GW</span></p>
           <div class="segbar" id="mix-bar" role="img"></div>
-          <ul class="mix-list" id="mix-list"></ul>
+          <details class="mix-details">
+            <summary id="mix-summary"></summary>
+            <ul class="mix-list" id="mix-list"></ul>
+          </details>
           <p class="hint" id="hint"></p>
         </div>
         <div class="charts" id="charts"></div>
