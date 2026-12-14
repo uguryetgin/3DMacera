@@ -2,6 +2,7 @@ import "./style.css";
 import { SOURCES, TEXT } from "./config.js";
 import { createStore } from "./state.js";
 import { createMap } from "./map.js";
+import { createChart } from "./chart.js";
 import { nightPolygon } from "./sun.js";
 
 const $ = (id) => document.getElementById(id);
@@ -73,6 +74,7 @@ async function init() {
       clock: new Intl.DateTimeFormat(lang, {
         hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: day.meta.timezone,
       }),
+      axis: new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }),
       stamp: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: day.meta.timezone }),
     };
   }
@@ -212,7 +214,7 @@ async function init() {
     $("play").textContent = state.playing ? fmt.t.pause : fmt.t.play;
     $("play").setAttribute("aria-pressed", String(state.playing));
     // Oynatma sırasında ekran okuyucu saniyede dört kez konuşmasın.
-    $("panel").setAttribute("aria-live", state.playing ? "off" : "polite");
+    $("mix").setAttribute("aria-live", state.playing ? "off" : "polite");
   }
 
   function renderMap(state) {
@@ -297,12 +299,182 @@ async function init() {
     table.replaceChildren(thead, tbody);
   }
 
+  // --- Sağ panel grafikleri ---
+  const onScrub = (step) => store.set({ step, playing: false });
+  const charts = {
+    generation: createChart($("charts"), { onScrub }),
+    demand: createChart($("charts"), { onScrub }),
+    forecast: createChart($("charts"), { onScrub }),
+    trade: createChart($("charts"), { onScrub }),
+  };
+  const partnersBox = make("div", "partners");
+  $("charts").append(partnersBox);
+  const stepList = Array.from({ length: stepCount }, (_, i) => i);
+
+  // Ülkelerin toplamı: bir adımda değer veren ülke sayısı günün en yükseğinden azsa o adım boş
+  // bırakılır; aksi halde eksik ülke yüzünden toplam yapay olarak düşmüş görünürdü.
+  function sumOver(list, pick) {
+    const counts = stepList.map((i) => list.filter((z) => pick(z, i) != null).length);
+    const full = Math.max(0, ...counts);
+    const values = stepList.map((i) =>
+      full > 0 && counts[i] === full ? list.reduce((sum, z) => sum + (pick(z, i) ?? 0), 0) : null,
+    );
+    return { values, count: full };
+  }
+
+  const seriesCache = new Map();
+  function daySeries(id) {
+    if (seriesCache.has(id)) return seriesCache.get(id);
+    const list = id ? [id] : zoneIds;
+    const generation = SOURCES.map((s) => sumOver(list, (z, i) => day.zones[z]?.generation[s.id][i]));
+    // Talep grafiği yalnızca talep verisi olan ülkeleri sayar; üretim de aynı ülkeler üzerinden toplanır.
+    const withDemand = list.filter((z) => day.zones[z]?.demand?.some((v) => v != null));
+    const totalOf = (z, i) => {
+      const values = SOURCES.map((s) => day.zones[z].generation[s.id][i]);
+      return values.some((v) => v == null) ? null : values.reduce((a, b) => a + b, 0);
+    };
+    const withForecast = (type) => list.filter((z) => day.zones[z]?.forecast?.[type]);
+    const forecastPair = (type) => {
+      const members = withForecast(type);
+      return {
+        count: members.length,
+        actual: sumOver(members, (z, i) => day.zones[z].generation[type][i]).values,
+        forecast: sumOver(members, (z, i) => day.zones[z].forecast[type][i]).values,
+      };
+    };
+    const result = {
+      generation,
+      demandCount: withDemand.length,
+      demand: sumOver(withDemand, (z, i) => day.zones[z].demand[i]).values,
+      demandGeneration: sumOver(withDemand, totalOf).values,
+      wind: forecastPair("wind"),
+      solar: forecastPair("solar"),
+      trade: id ? day.zones[id]?.trade || null : null,
+    };
+    seriesCache.set(id, result);
+    return result;
+  }
+
+  function renderCharts(state) {
+    const { t } = fmt;
+    const id = state.selected || state.hover;
+    const data = daySeries(id);
+    const scope = id ? nameOf(id) : null;
+    const common = {
+      stepCount,
+      stepMinutes: day.meta.stepMinutes,
+      cursor: state.step,
+      timeLabel: (i) => fmt.clock.format(timeOf(i)),
+      format: (v) => `${fmt.mw.format(v)} MW`,
+      axisNumber: fmt.axis,
+      tableWord: t.table,
+      chartWord: t.chartWord,
+      timeHeader: t.timeLabel,
+    };
+    const titled = (text, count) => (scope ? text : `${text} · ${t.allZones(count)}`);
+    const hasAny = (values) => values.some((v) => v != null);
+    const source = (sourceId) => SOURCES.find((s) => s.id === sourceId);
+
+    charts.generation.update({
+      ...common,
+      key: `generation:${id}:${state.lang}`,
+      title: titled(t.chartGen, Math.max(0, ...data.generation.map((g) => g.count))),
+      stacked: true,
+      series: SOURCES.map((s, i) => ({ id: s.id, label: sourceName(s), color: s.color, values: data.generation[i].values })),
+      empty: hasAny(data.generation[0].values) ? null : t.noData,
+    });
+
+    const demandSeries = [
+      { id: "generation", label: t.generation, color: "#9c9c9c", area: true, values: data.demandGeneration },
+      { id: "demand", label: t.demand, color: "#efefef", values: data.demand },
+    ];
+    charts.demand.update({
+      ...common,
+      key: `demand:${id}:${state.lang}`,
+      title: titled(t.chartDemand, data.demandCount),
+      series: demandSeries,
+      legend: demandSeries,
+      empty: hasAny(data.demand) ? null : t.noData,
+    });
+
+    const wind = source("wind");
+    const solar = source("solar");
+    const forecastSeries = [];
+    if (data.wind.count > 0) {
+      forecastSeries.push(
+        { id: "wind", label: `${sourceName(wind)} · ${t.actual}`, color: wind.color, values: data.wind.actual },
+        { id: "windForecast", label: `${sourceName(wind)} · ${t.forecast}`, color: wind.color, dash: true, values: data.wind.forecast },
+      );
+    }
+    if (data.solar.count > 0) {
+      forecastSeries.push(
+        { id: "solar", label: `${sourceName(solar)} · ${t.actual}`, color: solar.color, values: data.solar.actual },
+        { id: "solarForecast", label: `${sourceName(solar)} · ${t.forecast}`, color: solar.color, dash: true, values: data.solar.forecast },
+      );
+    }
+    charts.forecast.update({
+      ...common,
+      key: `forecast:${id}:${state.lang}`,
+      title: titled(t.chartForecast, Math.max(data.wind.count, data.solar.count)),
+      series: forecastSeries,
+      legend: [
+        ...(data.wind.count > 0 ? [{ label: sourceName(wind), color: wind.color }] : []),
+        ...(data.solar.count > 0 ? [{ label: sourceName(solar), color: solar.color }] : []),
+        { label: t.actual, color: "#efefef" },
+        { label: t.forecast, color: "#efefef", dash: true },
+      ],
+      empty: forecastSeries.length ? null : t.noForecast,
+    });
+
+    const trade = data.trade;
+    charts.trade.update({
+      ...common,
+      key: `trade:${id}:${state.lang}`,
+      title: `${t.chartTrade} (${t.tradeAxis})`,
+      series: trade ? [{ id: "net", label: t.netTrade, color: "#efefef", area: true, values: trade.net }] : [],
+      empty: trade ? null : id ? t.noTrade : t.pickCountry,
+    });
+    renderPartners(trade, state.step);
+  }
+
+  // Seçili anda komşu başına ticaret: sağa doğru çubuk ithalat, sola doğru ihracat.
+  function renderPartners(trade, step) {
+    const { t } = fmt;
+    partnersBox.replaceChildren();
+    if (!trade) return;
+    const rows = Object.entries(trade.partners)
+      .map(([code, values]) => ({ code, value: values[step] }))
+      .filter((row) => row.value != null)
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    if (rows.length === 0) return;
+    const largest = Math.max(1, ...rows.map((row) => Math.abs(row.value)));
+    partnersBox.append(make("p", "partners-title", `${t.partnersAt} · ${fmt.clock.format(timeOf(step))}`));
+    const list = make("ul", "partners-list");
+    for (const { code, value } of rows) {
+      const item = make("li");
+      const name = code.startsWith("name:") ? code.slice(5) : nameOf(code);
+      const track = make("span", "pbar");
+      const fill = make("span", value >= 0 ? "pbar-fill is-import" : "pbar-fill is-export");
+      fill.style.setProperty("width", `${(Math.abs(value) / largest) * 50}%`);
+      track.append(fill);
+      const word = value > 0 ? t.importWord : value < 0 ? t.exportWord : "";
+      item.append(
+        make("span", "partner-name", name),
+        track,
+        make("span", "partner-value", `${fmt.mw.format(Math.abs(value))} MW ${word}`.trim()),
+      );
+      list.append(item);
+    }
+    partnersBox.append(list);
+  }
+
   function renderAll(state) {
     if (!fmt || fmt.lang !== state.lang) fmt = formatters(state.lang);
     renderChrome(state);
     renderTime(state);
     renderMap(state);
     renderPanel(state);
+    renderCharts(state);
     if (state.view === "table") renderTable(state);
     renderTooltip(state);
   }

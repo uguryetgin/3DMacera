@@ -298,6 +298,14 @@ button:focus-visible,
   height: 3px;
   border-radius: 2px;
   flex: none;
+  background-color: currentColor;
+}
+.key-dash {
+  width: 14px;
+  height: 0;
+  border-radius: 0;
+  background: none;
+  border-top: 2px dashed currentColor;
 }
 .tip-value {
   font-weight: 600;
@@ -339,6 +347,8 @@ button:focus-visible,
 .panel {
   padding: 16px;
   align-self: start;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
 }
 .panel h2 {
   margin: 0;
@@ -457,7 +467,181 @@ tr.is-missing {
   border-radius: 8px;
 }
 
+/* Panel grafikleri */
+.charts {
+  margin-top: 6px;
+}
+.chart {
+  margin: 0;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.chart figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.chart-title {
+  flex: 1;
+  font-weight: 600;
+}
+.chart-unit {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.chart-toggle {
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.chart-body {
+  position: relative;
+  margin-top: 6px;
+}
+.chart-body svg {
+  display: block;
+}
+.chart-grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+.chart-zero {
+  stroke: #474747;
+  stroke-width: 1;
+}
+.chart-tick {
+  fill: var(--ink-2);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-band {
+  fill-opacity: 0.55;
+}
+.chart-wash {
+  fill-opacity: 0.12;
+}
+.chart-edge {
+  fill: none;
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+}
+.chart-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-cursor {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.chart-hover {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+.chart-hit {
+  fill: transparent;
+  cursor: crosshair;
+  touch-action: none;
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  padding: 6px 8px;
+  background: #242424;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  font-size: 12px;
+  pointer-events: none;
+}
+.chart-tip p {
+  margin: 0;
+}
+.chart-tip .tip-value {
+  min-width: 64px;
+}
+.chart-table {
+  max-height: 220px;
+  margin-top: 6px;
+  overflow: auto;
+  font-size: 12px;
+}
+.chart-table th,
+.chart-table td {
+  padding: 3px 6px;
+}
+.chart-empty {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* Komşulara göre ticaret */
+.partners-title {
+  margin: 10px 0 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.partners-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.partners-list li {
+  display: grid;
+  grid-template-columns: 84px 1fr 104px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.partner-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.partner-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pbar {
+  position: relative;
+  height: 8px;
+  border-left: 0;
+  background: linear-gradient(to right, transparent calc(50% - 0.5px), #474747 calc(50% - 0.5px), #474747 calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
+.pbar-fill {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: var(--ink-2);
+}
+.pbar-fill.is-import {
+  left: 50%;
+  border-radius: 0 4px 4px 0;
+}
+.pbar-fill.is-export {
+  right: 50%;
+  border-radius: 4px 0 0 4px;
+}
+
 @media (max-width: 900px) {
+  .panel {
+    max-height: none;
+  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
