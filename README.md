@@ -6,7 +6,8 @@ yatay renk bantlarıyla boyanır.
 
 > **Durum: 3. adım.** Avrupa ülkeleri için gerçek veri gösterilir (elle toplanan günler).
 > Türkiye verisi ve otomatik güncelleme sonraki adımlarda eklenecektir; o zamana kadar Türkiye
-> haritada "Veri yok" olarak görünür.
+> haritada "Veri yok" olarak görünür. Birleşik Krallık da "Veri yok" görünür: kaynaktaki veri ülkenin
+> yalnızca küçük bir bölümünü kapsadığı için kullanılmamıştır.
 
 ## Neler var
 

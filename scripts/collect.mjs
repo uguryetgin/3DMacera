@@ -13,8 +13,12 @@ const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
 const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
 const SPACING_MS = 31000; // hız sınırı: uç nokta başına dakikada 2 istek
-const API_CODE = { GB: "uk" }; // Energy-Charts'ın farklı kod kullandığı ülkeler
-const NOT_COVERED = new Set(["TR"]); // Türkiye bu kaynakta yok; ayrı toplayıcıdan gelecek
+const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler için: { ÜLKE: "kod" }
+// Bu kaynaktan alınmayan ülkeler:
+//  TR: kaynakta yok; ayrı toplayıcıdan gelecek.
+//  GB: kaynağın "uk" verisi yalnızca birkaç yüz MW'lık bir bölümü kapsıyor ve talep içermiyor
+//      (Aralık 2026'da denetlendi); ülke toplamı gibi göstermek yanıltıcı olur.
+const NOT_COVERED = new Set(["TR", "GB"]);
 
 const root = new URL("../", import.meta.url);
 const sourceIds = SOURCES.map((s) => s.id);
@@ -37,6 +41,8 @@ async function fetchCountry(code, startMs) {
         continue;
       }
       if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
+      // 404: kaynak o gün için bu ülkenin verisini (henüz) yayımlamamış.
+      if (response.status === 404) return { error: "kaynakta bu gün için veri yok (HTTP 404)" };
       if (!response.ok) return { error: `HTTP ${response.status}` };
       return { body: await response.json() };
     } catch (error) {
