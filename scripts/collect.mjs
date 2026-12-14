@@ -169,8 +169,10 @@ async function collectEpias(date, startMs, { extras }) {
   }
   // Servis yanıt verdiği halde kullanılabilir değer çıkmazsa nedeni görülebilsin diye kayıt sayısı ve
   // ilk kaydın alan adları (değerleri değil) not edilir.
-  const describe = (name, items) =>
-    `TR ${name}: kullanılabilir değer yok (${items.length} kayıt${items[0] ? `; alanlar: ${Object.keys(items[0]).join(", ")}` : ""})`;
+  const describe = (name, items) => {
+    const sample = items.find((item) => JSON.stringify(item).includes(date)) || items[0];
+    return `TR ${name}: kullanılabilir değer yok (${items.length} kayıt${sample ? `; örnek kayıt: ${JSON.stringify(sample).slice(0, 220)}` : ""})`;
+  };
   const get = async (name) => {
     try {
       return await epias.fetchDay(tgt, epias.SERVICES[name], date);
