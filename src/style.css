@@ -630,6 +630,11 @@ tr.is-missing {
 .chart-tip .tip-value {
   min-width: 64px;
 }
+.chart-tip .tip-note {
+  margin-top: 4px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
 .chart-table {
   max-height: 220px;
   margin-top: 6px;
@@ -846,6 +851,7 @@ tr.is-missing {
   color: var(--ink);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 @media (max-width: 900px) {

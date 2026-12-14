@@ -58,7 +58,10 @@ export function createTimeline(container, { onScrub }) {
     const step = stepAt(event.clientX);
     hoverLine.hidden = false;
     place(hoverLine, step);
-    hoverChip.textContent = model.timeLabel(step);
+    // Fare bir şeridin boşluğundaysa saatin yanında boşluğun nedeni (eksik veri) yazılır.
+    const row = event.target.closest?.(".tl-row[data-lane]");
+    const note = row ? lanes[Number(row.dataset.lane)]?.lane.noteAt?.(step) : null;
+    hoverChip.textContent = note ? `${model.timeLabel(step)} · ${note}` : model.timeLabel(step);
     if (event.buttons === 1) onScrub(step);
   });
   root.addEventListener("pointerleave", () => (hoverLine.hidden = true));
@@ -73,8 +76,9 @@ export function createTimeline(container, { onScrub }) {
       tick.style.setProperty("left", `${(hour / 24) * 100}%`);
     }
     body.replaceChildren();
-    lanes = model.lanes.map((lane) => {
+    lanes = model.lanes.map((lane, index) => {
       const row = el("div", "tl-row", undefined, body);
+      row.dataset.lane = String(index);
       const label = el("div", "tl-label", undefined, row);
       el("span", "tl-name", lane.label, label);
       const valueCell = el("span", "tl-value", "", label);
@@ -111,20 +115,24 @@ export function createTimeline(container, { onScrub }) {
         button.style.setProperty("left", `${(event.from / model.stepCount) * 100}%`);
         button.style.setProperty("width", `${((event.to + 1 - event.from) / model.stepCount) * 100}%`);
         const text = el("span", "tl-event-text", event.text, button);
-        text.dataset.short = event.short || "";
+        text.dataset.shorts = JSON.stringify(event.shorts || []);
         button.title = event.detail;
         button.setAttribute("aria-label", event.detail);
         button.addEventListener("click", () => onScrub(event.peak));
       }
       return { lane, valueCell };
     });
-    // Kutuya sığmayan yazı kırpılmaz: önce kısa biçimine (yalnızca ok) iner, o da sığmazsa kaldırılır.
-    // Ayrıntı her durumda kutunun üzerine gelince okunur.
+    // Kutuya sığmayan yazı kırpılmaz: sırayla kısa biçimlerine iner (ör. ok + değer, sonra yalnızca ok),
+    // hiçbiri sığmazsa kaldırılır. Ayrıntı her durumda kutunun üzerine gelince okunur.
     const fits = (text) => text.scrollWidth <= text.parentElement.clientWidth - 8;
     for (const text of body.querySelectorAll(".tl-event-text")) {
       if (fits(text)) continue;
-      text.textContent = text.dataset.short;
-      if (!text.textContent || !fits(text)) text.remove();
+      const shorter = JSON.parse(text.dataset.shorts || "[]");
+      const found = shorter.find((candidate) => {
+        text.textContent = candidate;
+        return fits(text);
+      });
+      if (!found) text.remove();
     }
   }
 
