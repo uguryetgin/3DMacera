@@ -167,6 +167,10 @@ async function collectEpias(date, startMs, { extras }) {
   } catch (error) {
     return { zones: {}, problems: [`TR: ${error.message}`] };
   }
+  // Servis yanıt verdiği halde kullanılabilir değer çıkmazsa nedeni görülebilsin diye kayıt sayısı ve
+  // ilk kaydın alan adları (değerleri değil) not edilir.
+  const describe = (name, items) =>
+    `TR ${name}: kullanılabilir değer yok (${items.length} kayıt${items[0] ? `; alanlar: ${Object.keys(items[0]).join(", ")}` : ""})`;
   const get = async (name) => {
     try {
       return await epias.fetchDay(tgt, epias.SERVICES[name], date);
@@ -187,9 +191,11 @@ async function collectEpias(date, startMs, { extras }) {
     const wind = await get("wind");
     const forecast = wind && epias.convertWind(wind, startMs, STEPS, STEP_MINUTES);
     if (forecast) Object.assign(zone, { forecast, forecastType: "ritm" });
+    else if (wind) problems.push(describe("wind", wind));
     const nominal = await get("nominal");
     const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
     if (trade) zone.trade = trade;
+    else if (nominal) problems.push(describe("nominal", nominal));
   }
   const filled = (values) => values.filter((v) => v !== null).length;
   const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`;
