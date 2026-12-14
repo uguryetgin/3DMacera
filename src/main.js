@@ -1,5 +1,5 @@
 import "./style.css";
-import { SOURCES, TEXT } from "./config.js";
+import { SOURCES, TEXT, BASEMAP } from "./config.js";
 import { createStore } from "./state.js";
 import { createMap } from "./map.js";
 import { createChart, niceStep } from "./chart.js";
@@ -142,7 +142,7 @@ async function init() {
   const sourceName = (source) => source[fmt.lang];
 
   const tooltip = $("tooltip");
-  const map = createMap($("map"), geo, {
+  const map = createMap($("map"), { ...geo, basemapUrl: base + BASEMAP.url }, {
     onHover(id, x, y) {
       store.set({ hover: id });
       if (!id) return void (tooltip.hidden = true);

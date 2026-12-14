@@ -22,6 +22,12 @@ export const ZONES = {
   703: "SK", 705: "SI", 191: "HR", 233: "EE", 428: "LV", 440: "LT", 792: "TR",
 };
 
+// Harita izdüşümü: Avrupa merkezli eşit alanlı (Lambert azimutal). Uydu zemini bu izdüşüme göre önceden
+// hazırlanmış tek bir görseldir; "frame", görselin izdüşümün birim koordinatlarında (ölçek 1, öteleme 0)
+// kapladığı dikdörtgendir: [x0, y0, x1, y1]. scripts/build-basemap.mjs aynı değerleri kullanır.
+export const MAP_ROTATE = [-15, -52];
+export const BASEMAP = { url: "geo/basemap.jpg", frame: [-0.85, -0.65, 0.85, 0.65] };
+
 export const TEXT = {
   tr: {
     title: "Elektrik Haritası",
@@ -36,7 +42,7 @@ export const TEXT = {
     hint: "Bir ülkenin üzerine gelin ya da seçin.",
     legend: "Üretim kaynakları",
     mapLabel: "Ülkelere göre elektrik üretim karışımı haritası",
-    boundaries: "Sınırlar: Natural Earth (kamu malı)",
+    boundaries: "Sınırlar: Natural Earth (kamu malı). Uydu görüntüsü: NASA Blue Marble (GIBS/ESDIS)",
     sampleNote: "Gösterilen değerler örnek olarak üretilmiştir, gerçek ölçüm değildir.",
     dataFrom: "Veri",
     changes: "kaynak türleri yedi sınıfa toplanmıştır",
@@ -99,7 +105,7 @@ export const TEXT = {
     hint: "Hover over or select a country.",
     legend: "Generation sources",
     mapLabel: "Map of electricity generation mix by country",
-    boundaries: "Boundaries: Natural Earth (public domain)",
+    boundaries: "Boundaries: Natural Earth (public domain). Satellite imagery: NASA Blue Marble (GIBS/ESDIS)",
     sampleNote: "Values shown are generated samples, not real measurements.",
     dataFrom: "Data",
     changes: "production types aggregated into seven classes",

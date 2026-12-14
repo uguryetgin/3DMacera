@@ -75,7 +75,7 @@ belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 | `src/sun.js` | Güneşin konumu ve gece yarıküresi |
 | `src/state.js` | Ortak durum ("seçili an", dil, seçim) |
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
-| `public/geo/` | Ülke sınırları |
+| `public/geo/` | Ülke sınırları ve uydu zemini |
 | `public/data/` | Günlük veri dosyaları |
 | `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts ve EPİAŞ) |
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
@@ -143,6 +143,9 @@ hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `m
   (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.
   Böylece eksik veri, toplamı yapay olarak düşmüş göstermez.
 - Ülke sınırları: [Natural Earth](https://www.naturalearthdata.com/) (kamu malı), `world-atlas` paketi üzerinden.
+- Uydu zemini: NASA Blue Marble ("BlueMarble_ShadedRelief_Bathymetry"), NASA'nın Global Imagery Browse Services
+  (GIBS / ESDIS) servisinden; ücret ve erişim kısıtı yoktur. Görsel `scripts/build-basemap.mjs` ile haritanın
+  izdüşümüne yeniden örneklenip sayfaya gömülmüştür; site çalışırken NASA'ya bağlanmaz.
 - Renkler, koyu zeminde komşu bantlar için renk körlüğü denetiminden geçirilmiştir. Yedi rengin tümü
   her çift için ayırt edilebilir olamayacağından, bant sırası sabittir ve her değer ayrıca ipucunda,
   panelde ve tabloda yazılıdır.

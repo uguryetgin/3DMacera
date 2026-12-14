@@ -146,13 +146,23 @@ button:focus-visible,
 }
 
 /* Harita katmanları */
+/* Uydu zemini; veri bantları öne çıksın diye biraz kısılır. Görsel yoksa düz kara çizilir. */
+.basemap {
+  opacity: 0.8;
+}
 .land {
+  fill: none;
+}
+.no-basemap .land {
   fill: var(--land);
 }
 .zone-base {
   fill: var(--surface);
 }
 .zone-base.is-missing {
+  fill: rgba(25, 25, 25, 0.55);
+}
+.no-basemap .zone-base.is-missing {
   fill: #3a3a3a;
 }
 .zone-gap {
