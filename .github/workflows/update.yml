@@ -1,5 +1,6 @@
 # Siteyi kendiliğinden günceller: süren günün verisini toplar, siteyi derler ve GitHub Pages'e yayımlar.
 # Biten günleri kesinleştirmek ayrı iş akışının işidir (finalize.yml); bu yüzden yayın onu beklemez.
+# Kesinleştirilecek gün varsa yayından sonra o iş akışını kendisi başlatır.
 # Saatte bir, main dalına her gönderimde, bir gün kesinleşince ve Actions sekmesinden elle çalışır.
 # Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
 name: Güncelle ve yayımla
@@ -16,6 +17,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write # gerekirse kesinleştirme iş akışını başlatmak için
 
 # Aynı anda tek çalışma; yenisi sırada bekler
 concurrency:
@@ -77,4 +79,18 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
+      # GitHub zamanlanmış çalışmaları geciktirebilir ya da hiç başlatmayabilir. Bitmiş günler yine de
+      # kaydedilsin diye, kesinleştirilecek gün varsa "Geçmiş günleri kesinleştir" buradan başlatılır.
+      # O iş akışı aynı anda yalnızca bir kez çalışır; zaten çalışıyorsa yenisi sırada bekler.
+      - name: Gerekirse kesinleştirmeyi başlat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          WAITING=$(node scripts/collect.mjs --pending=7)
+          if [ "$WAITING" -gt 0 ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/finalize.yml/dispatches" -f ref=main \
+              && echo "Kesinleştirme başlatıldı ($WAITING gün)" \
+              || echo "::warning::Kesinleştirme başlatılamadı; bir sonraki yayında yeniden denenecek."
+          fi
 
