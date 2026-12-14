@@ -862,10 +862,25 @@ tr.is-missing {
   .timeline {
     --tl-label: 96px;
   }
+  /* Dar ekranda değer iki satıra inebilir; şeridin üstüne taşmaz */
+  .tl-value {
+    font-size: 13px;
+    white-space: normal;
+  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .map-card {
     height: 70vh;
   }
+}
+
+/* Süren günde verisi henüz yayımlanmamış kısım */
+.tl-pending {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0 3px, transparent 3px 7px);
+  pointer-events: none;
 }

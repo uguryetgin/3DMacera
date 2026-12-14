@@ -41,6 +41,7 @@ export function createTimeline(container, { onScrub }) {
   let model = null;
   let builtKey = null;
   let lanes = []; // { lane, valueCell }
+  const layouts = []; // kutu yerleşimi, şeritler sayfaya eklendikten sonra ölçülerek yapılır
 
   const stepAt = (clientX) => {
     const rect = axisTrack.getBoundingClientRect();
@@ -62,6 +63,10 @@ export function createTimeline(container, { onScrub }) {
     const row = event.target.closest?.(".tl-row[data-lane]");
     const note = row ? lanes[Number(row.dataset.lane)]?.lane.noteAt?.(step) : null;
     hoverChip.textContent = note ? `${model.timeLabel(step)} · ${note}` : model.timeLabel(step);
+    const trackWidth = axisTrack.clientWidth;
+    const x = ((step + 0.5) / model.stepCount) * trackWidth;
+    const chipWidth = hoverChip.offsetWidth;
+    hoverChip.style.setProperty("transform", `translateX(${Math.max(-x, Math.min(-chipWidth / 2, trackWidth - x - chipWidth))}px)`);
     if (event.buttons === 1) onScrub(step);
   });
   root.addEventListener("pointerleave", () => (hoverLine.hidden = true));
@@ -71,7 +76,9 @@ export function createTimeline(container, { onScrub }) {
 
   function build() {
     axisTrack.replaceChildren();
-    for (const hour of [0, 4, 8, 12, 16, 20, 24]) {
+    // Dar şeritte saat etiketleri seyrekleşir ki birbirine girmesin.
+    const hours = axisTrack.clientWidth < 520 ? [0, 6, 12, 18, 24] : [0, 4, 8, 12, 16, 20, 24];
+    for (const hour of hours) {
       const tick = el("span", hour === 0 ? "first" : hour === 24 ? "last" : "", `${String(hour).padStart(2, "0")}:00`, axisTrack);
       tick.style.setProperty("left", `${(hour / 24) * 100}%`);
     }
@@ -102,6 +109,12 @@ export function createTimeline(container, { onScrub }) {
         for (const [key, value] of Object.entries({ class: "tl-zero", x1: 0, x2: model.stepCount, y1: y, y2: y })) zero.setAttribute(key, value);
         svg.appendChild(zero);
       }
+      // Süren günde verisi henüz yayımlanmamış kısım taranır (çizginin arkasında kalır).
+      if (lane.pending) {
+        const hatch = el("div", "tl-pending", undefined, track);
+        hatch.style.setProperty("left", `${(lane.pending.from / model.stepCount) * 100}%`);
+        hatch.style.setProperty("width", `${((lane.pending.to + 1 - lane.pending.from) / model.stepCount) * 100}%`);
+      }
       const path = document.createElementNS(NS, "path");
       path.setAttribute("d", sparkPath(lane.values, low, high));
       path.setAttribute("stroke", lane.color);
@@ -109,30 +122,86 @@ export function createTimeline(container, { onScrub }) {
       track.appendChild(svg);
 
       const events = el("div", "tl-events", undefined, track);
-      for (const event of lane.events) {
+      const boxes = lane.events.map((event) => {
         const button = el("button", `tl-event is-${event.kind}`, undefined, events);
         button.type = "button";
         button.style.setProperty("left", `${(event.from / model.stepCount) * 100}%`);
         button.style.setProperty("width", `${((event.to + 1 - event.from) / model.stepCount) * 100}%`);
         const text = el("span", "tl-event-text", event.text, button);
-        text.dataset.shorts = JSON.stringify(event.shorts || []);
         button.title = event.detail;
         button.setAttribute("aria-label", event.detail);
         button.addEventListener("click", () => onScrub(event.peak));
-      }
+        return { event, button, text, options: [event.text, ...(event.shorts || [])], level: 0 };
+      });
+      layouts.push({ container: events, boxes, fit: lane.fitEvents });
       return { lane, valueCell };
     });
-    // Kutuya sığmayan yazı kırpılmaz: sırayla kısa biçimlerine iner (ör. ok + değer, sonra yalnızca ok),
-    // hiçbiri sığmazsa kaldırılır. Ayrıntı her durumda kutunun üzerine gelince okunur.
+    for (const { container, boxes, fit } of layouts.splice(0)) (fit ? fitBoxes : shortenTexts)(container, boxes);
+  }
+
+  // Dönem kutuları (ithalat/ihracat): kutu dönemin kendisidir. Sığmayan yazı sırayla kısa biçimlerine
+  // iner, hiçbiri sığmazsa kaldırılır; ayrıntı her durumda kutunun üzerine gelince okunur.
+  function shortenTexts(container, boxes) {
     const fits = (text) => text.scrollWidth <= text.parentElement.clientWidth - 8;
-    for (const text of body.querySelectorAll(".tl-event-text")) {
-      if (fits(text)) continue;
-      const shorter = JSON.parse(text.dataset.shorts || "[]");
-      const found = shorter.find((candidate) => {
-        text.textContent = candidate;
-        return fits(text);
-      });
-      if (!found) text.remove();
+    for (const { text, options } of boxes) {
+      if (!options.some((option) => ((text.textContent = option), fits(text)))) text.remove();
+    }
+  }
+
+  // Tepe/dip kutuları: kutu en az yazısı kadar geniştir. Dönem yazıya dar gelirse kutu olayın en uç anına
+  // ortalanır. İki kutu çakışırsa önce genişletilmiş kutular, en uç anı kapsamaya devam ederek birbirinden
+  // uzaklaştırılır; yer yetmezse genişletilmiş olanın yazısı kısalır; o da kalmadıysa sağdaki kaydırılır.
+  function fitBoxes(container, boxes) {
+    const width = container.clientWidth;
+    const stepWidth = width / model.stepCount;
+    const GAP = 2;
+    const INSIDE = 10; // en uç an, kaydırılan kutunun kenarına en az bu kadar uzak kalır
+    const peakX = (box) => (box.event.peak + 0.5) * stepWidth;
+    const widenedBox = (box) => box.width > box.naturalWidth + 0.5;
+    // Kutunun sola ve sağa kayabileceği en uzak sol kenar konumları
+    const minLeft = (box) => (widenedBox(box) ? Math.max(0, peakX(box) + INSIDE - box.width) : box.left);
+    const maxLeft = (box) => (widenedBox(box) ? Math.min(width - box.width, peakX(box) - INSIDE) : box.left);
+    const place = (box) => {
+      box.text.textContent = box.options[box.level];
+      const need = box.text.scrollWidth + 12; // iç boşluk ve kenarlık
+      box.naturalWidth = (box.event.to + 1 - box.event.from) * stepWidth;
+      if (box.naturalWidth >= need) {
+        box.left = box.event.from * stepWidth;
+        box.width = box.naturalWidth;
+      } else {
+        box.width = Math.min(need, width);
+        box.left = Math.max(0, Math.min(width - box.width, (box.event.peak + 0.5) * stepWidth - box.width / 2));
+      }
+    };
+    boxes.forEach(place);
+    for (let round = 0; round < 12; round++) {
+      const sorted = [...boxes].sort((a, b) => a.left - b.left);
+      const at = sorted.findIndex((box, i) => i > 0 && box.left < sorted[i - 1].left + sorted[i - 1].width + GAP);
+      if (at < 0) break;
+      const pair = [sorted[at - 1], sorted[at]];
+      const overlap = pair[0].left + pair[0].width + GAP - pair[1].left;
+      const roomLeft = pair[0].left - minLeft(pair[0]);
+      const roomRight = maxLeft(pair[1]) - pair[1].left;
+      if (roomLeft + roomRight >= overlap) {
+        // Çakışma iki yana paylaştırılır; birinin yeri yetmezse kalanı öteki üstlenir.
+        const toLeft = Math.min(roomLeft, Math.max(overlap / 2, overlap - roomRight));
+        pair[0].left -= toLeft;
+        pair[1].left += overlap - toLeft;
+        continue;
+      }
+      const widened = pair.filter((box) => widenedBox(box) && box.level < box.options.length - 1);
+      if (widened.length) {
+        const box = widened.sort((a, b) => b.width - a.width)[0];
+        box.level++;
+        place(box);
+      } else {
+        pair[1].left = Math.min(width - pair[1].width, pair[0].left + pair[0].width + GAP);
+        break;
+      }
+    }
+    for (const box of boxes) {
+      box.button.style.setProperty("left", `${box.left}px`);
+      box.button.style.setProperty("width", `${box.width}px`);
     }
   }
 

@@ -1,4 +1,4 @@
-// Gün içi serilerden "olay" aralıkları çıkarır: günün en yüksek ve en düşük dilimleri, ithalat ve ihracat
+// Gün içi serilerden "olay" aralıkları çıkarır: günün en yüksek ve en düşük anı, ithalat ve ihracat
 // dönemleri. Kurallar bilerek basittir ki çizelgede görülen her kutu açıklanabilsin.
 
 // Boş olmayan değerlerin q'uncu dilim değeri (0-1), doğrusal ara değerlemeyle.
@@ -37,15 +37,27 @@ function extreme(values, { from, to }, pickHigher) {
   return { peak: at, value: values[at] };
 }
 
-// Yüksek ve düşük aralıklar. Eşikler verilmezse günün üst ve alt yüzde 20'lik dilimi kullanılır;
-// low: null verilirse yalnızca yüksek aralıklar aranır. Dönüş: [{ from, to, kind, peak, value }]
-export function extremes(values, { high = quantile(values, 0.8), low = quantile(values, 0.2) } = {}) {
+// Günün en yüksek ve en düşük anı; her biri için en çok bir olay. Olayın dönemi, değerin bu uca yakın
+// kaldığı (günün değer aralığının tolerance kadarı içinde) kesintisiz adımlardır. Düz ya da boş seride
+// olay yoktur. Dönüş: [{ from, to, kind, peak, value }]
+export function dayExtremes(values, { high = true, low = true, tolerance = 0.05 } = {}) {
+  const present = values.filter((v) => v != null);
+  if (present.length < 2) return [];
+  const max = Math.max(...present);
+  const min = Math.min(...present);
+  if (max - min <= 0) return [];
+  const band = (max - min) * tolerance;
+  const around = (kind, target, near) => {
+    const peak = values.indexOf(target);
+    let from = peak;
+    let to = peak;
+    while (from > 0 && values[from - 1] != null && near(values[from - 1])) from--;
+    while (to < values.length - 1 && values[to + 1] != null && near(values[to + 1])) to++;
+    return { from, to, kind, peak, value: target };
+  };
   const out = [];
-  if (high == null || (low != null && high <= low)) return out; // boş ya da düz seri: olay yok
-  for (const range of ranges(values, (v) => v >= high)) out.push({ ...range, kind: "high", ...extreme(values, range, true) });
-  if (low != null) {
-    for (const range of ranges(values, (v) => v <= low)) out.push({ ...range, kind: "low", ...extreme(values, range, false) });
-  }
+  if (high) out.push(around("high", max, (v) => v >= max - band));
+  if (low) out.push(around("low", min, (v) => v <= min + band));
   return out.sort((a, b) => a.from - b.from);
 }
 
