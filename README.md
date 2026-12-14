@@ -59,11 +59,12 @@ belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 `.github/workflows/update.yml` saatte bir (ayrıca `main` dalına her gönderimde ve elle) çalışır:
 
 1. Bir önceki çalışmanın yayımladığı süren gün dosyalarını siteden geri alır.
-2. Son 7 günden, bitmiş olup kesinleşmemiş günleri (çalışma başına en çok iki gün) tahmin ve ticaretle birlikte
-   toplar ve depoya kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir.
-3. Süren günün üretim ve talebini günceller; tahmin ve ticaret günde bir kez çekilir. Süren gün depoya
+2. Süren günün üretim ve talebini günceller; tahmin, ticaret ve fiyat günde bir kez çekilir. Süren gün depoya
    kaydedilmez, yalnızca yayımlanır (her saat kayıt birikmesin diye).
-4. Siteyi derler ve GitHub Pages'e yayımlar.
+3. Siteyi derler ve GitHub Pages'e yayımlar.
+4. Yayından sonra, son 7 günden bitmiş olup kesinleşmemiş günleri (çalışma başına en çok iki gün) tam olarak
+   toplar ve depoya kaydeder; bunlar bir sonraki çalışmada siteye girer. Bir gün, bitiminden üç saat sonra
+   kesinleştirilir.
 
 `collect.yml` ise belirli bir günü ya da tek bir kaynağı elle yeniden toplamak içindir.
 
