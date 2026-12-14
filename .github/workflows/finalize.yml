@@ -1,0 +1,57 @@
+# Biten günleri kesinleştirir: son 7 günden, bitmiş olup dosyası kesinleşmemiş olanlar tam olarak toplanır
+# ve depoya kaydedilir. Bir gün, veri sağlayıcının hız sınırı yüzünden 45 dakika kadar sürebilir.
+# Saatlik yayını ("Güncelle ve yayımla") bekletmesin diye ayrı bir iş akışıdır. Her kaydedilen günün
+# ardından yayın iş akışı başlatılır; böylece gün hemen siteye girer.
+# Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
+name: Geçmiş günleri kesinleştir
+
+on:
+  schedule:
+    # Yayından ayrı bir dakikada; bir önceki çalışma sürüyorsa yenisi sırada bekler
+    - cron: '47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # kesinleşen gün dosyalarını depoya kaydetmek için
+  actions: write # kaydedilen günün ardından yayın iş akışını başlatmak için
+
+concurrency:
+  group: 'finalize'
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: lts/*
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+
+      # Çalışma başına en çok dört gün; her gün ayrı kaydedilir, böylece yarıda kalan çalışmanın
+      # bitirdiği günler kaybolmaz.
+      - name: Biten günleri kesinleştir ve kaydet
+        env:
+          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
+          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for ROUND in 1 2 3 4; do
+            node scripts/collect.mjs --finalize=7 --max=1
+            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
+            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
+            if git diff --cached --quiet; then break; fi
+            git commit -m "Veri: kesinleşen gün"
+            git push || { git pull --rebase && git push; }
+            # İş akışının kendi gönderimi yayını tetiklemez; yayın burada açıkça başlatılır.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/dispatches" -f ref=main \
+              || echo "::warning::Yayın başlatılamadı; gün bir sonraki saatlik yayında siteye girer."
+          done

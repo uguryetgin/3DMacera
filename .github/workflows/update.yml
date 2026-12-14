@@ -1,6 +1,6 @@
-# Siteyi kendiliğinden günceller: süren günün verisini toplar, siteyi derler ve GitHub Pages'e yayımlar;
-# ardından biten günleri kesinleştirip depoya kaydeder.
-# Saatte bir, main dalına her gönderimde ve Actions sekmesinden elle çalışır.
+# Siteyi kendiliğinden günceller: süren günün verisini toplar, siteyi derler ve GitHub Pages'e yayımlar.
+# Biten günleri kesinleştirmek ayrı iş akışının işidir (finalize.yml); bu yüzden yayın onu beklemez.
+# Saatte bir, main dalına her gönderimde, bir gün kesinleşince ve Actions sekmesinden elle çalışır.
 # Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
 name: Güncelle ve yayımla
 
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # kesinleşen gün dosyalarını depoya kaydetmek için
+  contents: read
   pages: write
   id-token: write
 
@@ -28,7 +28,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -78,21 +78,3 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
-      # Yayından SONRA: son 7 günden kesinleşmemiş olanlar (çalışma başına en çok iki gün) tam olarak toplanır
-      # ve kaydedilir. Uzun süren bu adım yayını geciktirmesin diye sona alınmıştır; kesinleşen günler bir
-      # sonraki çalışmada siteye girer.
-      - name: Biten günleri kesinleştir ve kaydet
-        env:
-          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
-          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for ROUND in 1 2; do
-            node scripts/collect.mjs --finalize=7 --max=1
-            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
-            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
-            if git diff --cached --quiet; then break; fi
-            git commit -m "Veri: kesinleşen gün"
-            git push || { git pull --rebase && git push; }
-          done
