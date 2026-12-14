@@ -56,6 +56,27 @@ body {
 .spacer {
   flex: 1;
 }
+.daypick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.daypick .ghost {
+  min-width: 30px;
+  padding: 4px 8px;
+}
+.daypick select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 
 button {
   font: inherit;

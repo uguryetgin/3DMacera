@@ -5,13 +5,19 @@
 //    ister; bunlar tanımlı değilse bu kaynak atlanır.
 // Kaynak başına üretim, talep, rüzgâr/güneş tahmini ve planlanan sınır ötesi ticaret çekilir.
 //
-// Kullanım:  npm run collect -- 2026-12-13 [2026-12-04 ...] [--source=all|energy-charts|epias] [--refresh] [--no-extras]
-//   --source     yalnızca bir kaynağı günceller; gün dosyasındaki diğer kaynağın verisi korunur
-//   --refresh    önbelleği yok sayar, her şeyi yeniden ister
-//   --no-extras  yalnızca üretim ve talebi çeker (tahmin ve ticaret atlanır; çok daha kısa sürer)
+// Kullanım:  npm run collect -- <günler> [seçenekler]
+//   2026-12-13 ...   belirli günler (YYYY-AA-GG)
+//   --today          bugün (henüz bitmemiş gün; saat ilerledikçe dolar)
+//   --live           süren günler: bugün ve, henüz kesinleşmediyse, dün
+//   --index          yalnızca public/data/index.json dosyasını klasördeki günlerden yeniden kurar
+//   --finalize=N     son N günden, bitmiş olup dosyası kesinleşmemiş olanlar (--max=M ile en çok M gün)
+//   --source=...     all | energy-charts | epias: yalnızca bir kaynağı günceller, diğerinin verisi korunur
+//   --extras=...     on | off | auto: tahmin ve ticaret. "auto" bunları günde bir kez çeker, sonraki
+//                    çalıştırmalarda dosyadaki değerleri korur (--no-extras, off ile aynıdır)
+//   --refresh        önbelleği yok sayar, her şeyi yeniden ister
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
 import { convertPublicPower, convertForecast, convertTrade } from "./lib/energy-charts.mjs";
 import * as epias from "./lib/epias.mjs";
@@ -21,6 +27,10 @@ const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
 const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
 const SPACING_MS = 31000; // hız sınırı: uç nokta başına dakikada 2 istek
+const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
+const DAY_MS = 24 * 3600000;
+const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
+const startOf = (date) => Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
 const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler için: { ÜLKE: "kod" }
 // Bu kaynaktan alınmayan ülkeler:
 //  TR: kaynakta yok; ayrı toplayıcıdan gelecek.
@@ -42,6 +52,7 @@ const ATTRIBUTION = {
 };
 
 const root = new URL("../", import.meta.url);
+const dayFile = (date) => new URL(`public/data/days/${date}.json`, root);
 const sourceIds = SOURCES.map((s) => s.id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isoMinute = (ms) => new Date(ms).toISOString().slice(0, 16) + "Z";
@@ -215,9 +226,16 @@ async function collectEpias(date, startMs, { extras }) {
 // Bir günü toplar. Yalnızca çalıştırılan kaynakların ülkeleri yenilenir; gün dosyasındaki diğerleri korunur.
 async function collectDay(date, options) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Tarih YYYY-AA-GG biçiminde olmalı: ${date}`);
-  const startMs = Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
-  const file = new URL(`public/data/days/${date}.json`, root);
+  const startMs = startOf(date);
+  const isOver = startMs + DAY_MS <= Date.now();
+  const settled = startMs + DAY_MS + SETTLE_MS <= Date.now();
+  const file = dayFile(date);
   const previous = existsSync(file) ? JSON.parse(readFileSync(file)) : null;
+  // "auto": tahmin ve ticaret bu kaynak için dosyada zaten varsa yeniden istenmez. EPİAŞ'ta bunlar yalnızca
+  // iki ek istek olduğu için her seferinde alınır.
+  const hadExtras = (source) => Object.entries(previous?.zones || {}).some(([zone, data]) => ownerOf(zone) === source && data.trade);
+  const wantsExtras = (source) => options.extras === "on" || (options.extras === "auto" && (source === "epias" || !hadExtras(source)));
+  const withExtras = new Set();
   const zones = { ...(previous?.zones || {}) };
   const attribution = new Map(
     (previous?.meta.attribution || []).map((entry) => [entry.id || "energy-charts", { ...entry, id: entry.id || "energy-charts" }]),
@@ -225,7 +243,8 @@ async function collectDay(date, options) {
   const problems = [];
   let updated = 0;
   for (const source of options.sources) {
-    const result = source === "epias" ? await collectEpias(date, startMs, options) : await collectEnergyCharts(date, startMs, options);
+    const sourceOptions = { ...options, extras: wantsExtras(source) };
+    const result = source === "epias" ? await collectEpias(date, startMs, sourceOptions) : await collectEnergyCharts(date, startMs, sourceOptions);
     if (result.skipped) {
       console.log(`  ${source} atlandı: ${result.skipped}`);
       continue;
@@ -239,6 +258,14 @@ async function collectDay(date, options) {
     }
     for (const zone of Object.keys(zones)) if (ownerOf(zone) === source) delete zones[zone];
     Object.assign(zones, result.zones);
+    // Tahmin ve ticaret bu çalıştırmada istenmediyse dosyadaki önceki değerleri korunur.
+    if (sourceOptions.extras) withExtras.add(source);
+    else {
+      for (const zone of covered) {
+        const before = previous?.zones?.[zone];
+        for (const key of ["forecast", "forecastType", "trade"]) if (before?.[key] && !zones[zone][key]) zones[zone][key] = before[key];
+      }
+    }
     attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
     updated++;
   }
@@ -251,6 +278,15 @@ async function collectDay(date, options) {
     console.log(`${date}: hiçbir kaynak güncellenemedi, dosya değiştirilmedi`);
     return false;
   }
+  // Henüz bitmemiş günde hiç değer yoksa (gece yarısından hemen sonra) dosya yazılmaz.
+  if (!Object.values(zones).some((zone) => zone.generation[sourceIds[0]].some((v) => v !== null))) {
+    console.log(`${date}: henüz veri yok, dosya yazılmadı`);
+    return false;
+  }
+  // Kesinleşmiş gün: gün bitmiş, kaynakların veriyi tamamlaması için yeterli süre geçmiş ve Avrupa verisi
+  // tahmin/ticaretle birlikte bu çalıştırmada alınmış (ya da dosya zaten kesinleşmiş). Türkiye verisi o
+  // anda alınamadıysa gün yine kesinleşir; aksi halde her saat baştan toplanırdı.
+  const final = settled && (withExtras.has("energy-charts") || previous?.meta.final === true);
 
   const out = {
     meta: {
@@ -262,6 +298,8 @@ async function collectDay(date, options) {
       unit: { generation: "MW", demand: "MW", forecast: "MW", trade: "MW" },
       tradeSign: "pozitif = ithalat, negatif = ihracat",
       collectedAt: new Date().toISOString(),
+      partial: !isOver,
+      final,
       attribution: [...attribution.values()],
     },
     sources: sourceIds,
@@ -269,15 +307,34 @@ async function collectDay(date, options) {
   };
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
   writeFileSync(file, JSON.stringify(out));
-  console.log(`${date}: ${Object.keys(zones).length} ülke yazıldı`);
+  console.log(`${date}: ${Object.keys(zones).length} ülke yazıldı${final ? " (kesinleşti)" : isOver ? "" : " (gün sürüyor)"}`);
   return true;
 }
 
-function updateIndex(dates) {
-  const file = new URL("public/data/index.json", root);
-  const index = existsSync(file) ? JSON.parse(readFileSync(file)) : { days: [] };
-  const days = [...new Set([...index.days, ...dates])].sort();
-  writeFileSync(file, JSON.stringify({ latest: days[days.length - 1], days }, null, 2) + "\n");
+// Dizin, klasördeki gün dosyalarından yeniden kurulur. updatedAt, açık duran sayfanın yeni veriyi fark
+// etmesi içindir.
+function updateIndex() {
+  mkdirSync(new URL("public/data/days/", root), { recursive: true });
+  const days = readdirSync(new URL("public/data/days/", root))
+    .map((name) => name.match(/^(\d{4}-\d{2}-\d{2})\.json$/)?.[1])
+    .filter(Boolean)
+    .sort();
+  const index = { latest: days[days.length - 1], days, updatedAt: new Date().toISOString() };
+  writeFileSync(new URL("public/data/index.json", root), JSON.stringify(index, null, 2) + "\n");
+}
+
+// Son "count" günden, bitmiş ve kaynaklarca tamamlanmış olup dosyası kesinleşmemiş olanlar (en yenisi önce).
+function pendingDays(count) {
+  const today = turkeyDate(Date.now());
+  const out = [];
+  for (let back = 1; back <= count; back++) {
+    const date = turkeyDate(startOf(today) - back * DAY_MS + DAY_MS / 2);
+    if (startOf(date) + DAY_MS + SETTLE_MS > Date.now()) continue;
+    const file = dayFile(date);
+    if (existsSync(file) && JSON.parse(readFileSync(file)).meta.final) continue;
+    out.push(date);
+  }
+  return out;
 }
 
 const args = process.argv.slice(2);
@@ -286,21 +343,43 @@ if (!["all", "energy-charts", "epias"].includes(sourceArg)) {
   console.error(`Bilinmeyen kaynak: ${sourceArg}`);
   process.exit(1);
 }
-const options = {
-  refresh: args.includes("--refresh"),
-  extras: !args.includes("--no-extras"),
-  sources: sourceArg === "all" ? ["energy-charts", "epias"] : [sourceArg],
-};
-const dates = args.filter((a) => !a.startsWith("--"));
-if (dates.length === 0) {
-  console.error("Kullanım: npm run collect -- YYYY-AA-GG [...] [--source=all|energy-charts|epias] [--refresh] [--no-extras]");
+const value = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const live = args.includes("--live");
+const today = args.includes("--today") || live;
+const finalize = Number(value("finalize") || 0);
+const explicit = args.filter((a) => !a.startsWith("--"));
+// Yalnızca süren günler isteniyorsa varsayılan "auto", aksi halde "on".
+const extrasArg = args.includes("--no-extras") ? "off" : value("extras") || (today && explicit.length === 0 && !finalize ? "auto" : "on");
+if (!["on", "off", "auto"].includes(extrasArg)) {
+  console.error(`Bilinmeyen --extras değeri: ${extrasArg}`);
   process.exit(1);
 }
-const written = [];
-for (const date of dates) {
-  console.log(`${date} toplanıyor...`);
-  if (await collectDay(date, options)) written.push(date);
+const options = {
+  refresh: args.includes("--refresh"),
+  extras: extrasArg,
+  sources: sourceArg === "all" ? ["energy-charts", "epias"] : [sourceArg],
+};
+const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
+const todayDate = turkeyDate(Date.now());
+const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);
+const yesterdayOpen = !(existsSync(dayFile(yesterdayDate)) && JSON.parse(readFileSync(dayFile(yesterdayDate))).meta.final);
+const dates = [...explicit, ...pending, ...(live && yesterdayOpen ? [yesterdayDate] : []), ...(today ? [todayDate] : [])];
+if (args.includes("--index")) {
+  updateIndex();
+} else if (dates.length === 0) {
+  if (finalize > 0) {
+    console.log("Kesinleştirilecek gün yok.");
+  } else {
+    console.error("Kullanım: npm run collect -- <YYYY-AA-GG ...> | --today | --live | --finalize=N [--max=M] | --index [--source=...] [--extras=on|off|auto] [--refresh]");
+    process.exitCode = 1;
+  }
+} else {
+  const written = [];
+  for (const date of dates) {
+    console.log(`${date} toplanıyor...`);
+    if (await collectDay(date, options)) written.push(date);
+  }
+  updateIndex();
+  // Açıkça istenen günlerin hiçbiri yazılamadıysa bu bir hatadır (ör. kimlik bilgisi eksik).
+  if (written.length === 0 && explicit.length > 0) process.exitCode = 1;
 }
-if (written.length > 0) updateIndex(written);
-// Yalnızca bir kaynak istendiyse ve hiçbir gün yazılamadıysa bu bir hatadır (ör. kimlik bilgisi eksik).
-if (written.length === 0) process.exitCode = 1;

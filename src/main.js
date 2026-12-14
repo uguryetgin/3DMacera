@@ -39,16 +39,32 @@ async function loadJson(path) {
 
 // Açılacak gün: adres çubuğunda ?day=YYYY-AA-GG varsa o gün (?day=sample örnek veri),
 // yoksa dizindeki en yeni gün. Hiç gerçek gün dosyası yoksa örnek veri açılır.
+// Dizin her seferinde taze istenir; gün dosyası dizinin güncellenme anıyla adreslenir, böylece
+// tarayıcı ya da sunucu ara belleğindeki eski kopya kullanılmaz.
+const loadIndex = () => loadJson(`data/index.json?t=${Date.now()}`).catch(() => null);
 async function loadDay() {
   const wanted = new URLSearchParams(location.search).get("day");
-  let index = null;
-  if (wanted !== "sample") index = await loadJson("data/index.json").catch(() => null);
+  const index = wanted === "sample" ? null : await loadIndex();
   const date = index && (index.days.includes(wanted) ? wanted : index.latest);
-  return loadJson(date ? `data/days/${date}.json` : "data/sample-day.json");
+  const day = await loadJson(date ? `data/days/${date}.json?v=${encodeURIComponent(index.updatedAt || "")}` : "data/sample-day.json");
+  // following: adreste gün belirtilmemiş, en yeni gün izleniyor (yeni veri gelince sayfa kendini yeniler).
+  return { day, index, date: date || null, following: Boolean(date) && !index.days.includes(wanted) };
+}
+
+// Kendiliğinden yenileme öncesinde saklanan görünüm (seçili ülke, saat, harita/tablo) bir kez geri alınır.
+function takeSavedView(date) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("restore") || "null");
+    sessionStorage.removeItem("restore");
+    return saved && saved.date === date ? saved : null;
+  } catch {
+    return null;
+  }
 }
 
 async function init() {
-  const [geo, day] = await Promise.all([loadJson("geo/countries.json"), loadDay()]);
+  const [geo, loaded] = await Promise.all([loadJson("geo/countries.json"), loadDay()]);
+  const { day, index } = loaded;
   const zoneIds = geo.zones.features.map((f) => f.properties.id);
   // Dosya bir günü kapsar; adımlar başlangıç anından itibaren sayılır ve dönemin başını gösterir.
   const startMs = Date.parse(day.meta.start);
@@ -56,8 +72,25 @@ async function init() {
   const stepCount = Math.round((24 * 60) / day.meta.stepMinutes);
   const timeOf = (step) => startMs + step * stepMs;
   const noonStep = Math.min(stepCount - 1, Math.round((12 * 60) / day.meta.stepMinutes));
+  // Süren günde açılış anı, ülkelerin en az beşte dördünün verisi olan son adımdır (kaynaklar farklı
+  // gecikmelerle yayımlar; daha yeni saatlerde harita yarı boş görünürdü); bitmiş günde öğle.
+  const hasData = (zone, step) => day.zones[zone]?.generation[SOURCES[0].id][step] != null;
+  let liveStep = null;
+  if (day.meta.partial) {
+    const enough = Math.max(1, Math.ceil(Object.keys(day.zones).length * 0.8));
+    for (let i = stepCount - 1; i >= 0 && liveStep === null; i--) {
+      if (zoneIds.filter((zone) => hasData(zone, i)).length >= enough) liveStep = i;
+    }
+  }
+  const initialStep = liveStep ?? noonStep;
+  const saved = takeSavedView(loaded.date);
   const store = createStore({
-    lang: initialLang(), step: noonStep, hover: null, selected: null, view: "map", playing: false,
+    lang: initialLang(),
+    step: Number.isInteger(saved?.step) && saved.step >= 0 && saved.step < stepCount ? saved.step : initialStep,
+    hover: null,
+    selected: zoneIds.includes(saved?.selected) ? saved.selected : null,
+    view: saved?.view === "table" ? "table" : "map",
+    playing: false,
   });
 
   // Biçimlendiriciler dile bağlıdır (Türkçede ondalık virgül, yüzde işareti başta).
@@ -149,8 +182,9 @@ async function init() {
     document.documentElement.lang = state.lang;
     document.title = t.title;
     $("title").textContent = t.title;
-    $("sample-badge").textContent = t.sample;
-    $("sample-badge").hidden = !day.meta.sample;
+    // Rozet: örnek veri uyarısı ya da süren gün için son veri alım saati.
+    $("sample-badge").hidden = !(day.meta.sample || day.meta.partial);
+    $("sample-badge").textContent = day.meta.sample ? t.sample : `${t.live} ${fmt.clock.format(Date.parse(day.meta.collectedAt))}`;
     $("time-zone").textContent = t.timeZone;
     $("time").setAttribute("aria-label", t.timeLabel);
     $("view-map").textContent = t.map;
@@ -316,15 +350,22 @@ async function init() {
   $("charts").append(partnersBox);
   const stepList = Array.from({ length: stepCount }, (_, i) => i);
 
-  // Ülkelerin toplamı: bir adımda değer veren ülke sayısı günün en yükseğinden azsa o adım boş
-  // bırakılır; aksi halde eksik ülke yüzünden toplam yapay olarak düşmüş görünürdü.
+  // Ülkelerin toplamı. Toplama, gün boyunca (süren günde son veri anına kadar) neredeyse kesintisiz veri
+  // veren ülkeler girer; veriyi geç yayımlayan ya da uzun boşluğu olan ülke toplamın dışında kalır.
+  // Bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır. Böylece eksik veri, toplamı
+  // yapay olarak düşmüş göstermez ve grafik başlığındaki ülke sayısı gerçekten toplananı söyler.
+  const rangeEnd = liveStep ?? stepCount - 1;
   function sumOver(list, pick) {
-    const counts = stepList.map((i) => list.filter((z) => pick(z, i) != null).length);
-    const full = Math.max(0, ...counts);
+    const covered = (zone) => {
+      let filled = 0;
+      for (let i = 0; i <= rangeEnd; i++) if (pick(zone, i) != null) filled++;
+      return filled > 0 && (list.length === 1 || filled >= 0.95 * (rangeEnd + 1));
+    };
+    const members = list.filter(covered);
     const values = stepList.map((i) =>
-      full > 0 && counts[i] === full ? list.reduce((sum, z) => sum + (pick(z, i) ?? 0), 0) : null,
+      members.length > 0 && members.every((zone) => pick(zone, i) != null) ? members.reduce((sum, zone) => sum + pick(zone, i), 0) : null,
     );
-    return { values, count: full };
+    return { values, count: members.length };
   }
 
   const seriesCache = new Map();
@@ -349,11 +390,14 @@ async function init() {
         forecast: sumOver(members, (z, i) => day.zones[z].forecast[type][i]).values,
       };
     };
+    // Talep ve üretim aynı ülkeler üzerinden toplanır: ikisi için de kesintisiz veri verenler.
+    const both = sumOver(withDemand, (z, i) => (day.zones[z].demand[i] == null || totalOf(z, i) == null ? null : 1));
+    const sumMembers = (pick) => sumOver(withDemand, (z, i) => (day.zones[z].demand[i] == null || totalOf(z, i) == null ? null : pick(z, i))).values;
     const result = {
       generation,
-      demandCount: withDemand.length,
-      demand: sumOver(withDemand, (z, i) => day.zones[z].demand[i]).values,
-      demandGeneration: sumOver(withDemand, totalOf).values,
+      demandCount: both.count,
+      demand: sumMembers((z, i) => day.zones[z].demand[i]),
+      demandGeneration: sumMembers(totalOf),
       wind: forecastPair("wind"),
       solar: forecastPair("solar"),
       trade: id ? day.zones[id]?.trade || null : null,
@@ -378,7 +422,7 @@ async function init() {
       chartWord: t.chartWord,
       timeHeader: t.timeLabel,
     };
-    const titled = (text, count) => (scope ? text : `${text} · ${t.allZones(count)}`);
+    const titled = (text, count) => (scope || !count ? text : `${text} · ${t.allZones(count)}`);
     const hasAny = (values) => values.some((v) => v != null);
     const source = (sourceId) => SOURCES.find((s) => s.id === sourceId);
 
@@ -479,8 +523,61 @@ async function init() {
     partnersBox.append(list);
   }
 
+  // Gün seçici: dizindeki günler (en yenisi üstte) ve önceki/sonraki düğmeleri. Gün değişince sayfa o
+  // günün adresiyle yeniden açılır; en yeni gün için adres parametresiz kalır.
+  function goToDay(date) {
+    const url = new URL(location.href);
+    if (date === index.latest) url.searchParams.delete("day");
+    else url.searchParams.set("day", date);
+    location.href = url.toString();
+  }
+  function renderDayPicker() {
+    if (!index || !loaded.date) return;
+    $("daypick").hidden = false;
+    $("when").hidden = true;
+    const select = $("day-select");
+    select.replaceChildren();
+    for (const date of [...index.days].reverse()) {
+      const option = make("option", "", fmt.date.format(Date.parse(`${date}T09:00:00Z`)));
+      option.value = date;
+      option.selected = date === loaded.date;
+      select.append(option);
+    }
+    const at = index.days.indexOf(loaded.date);
+    select.setAttribute("aria-label", fmt.t.dayLabel);
+    $("day-prev").disabled = at <= 0;
+    $("day-next").disabled = at >= index.days.length - 1;
+    $("day-prev").setAttribute("aria-label", fmt.t.prevDay);
+    $("day-next").setAttribute("aria-label", fmt.t.nextDay);
+  }
+  if (index && loaded.date) {
+    const step = (delta) => goToDay(index.days[index.days.indexOf(loaded.date) + delta]);
+    $("day-select").addEventListener("change", () => goToDay($("day-select").value));
+    $("day-prev").addEventListener("click", () => step(-1));
+    $("day-next").addEventListener("click", () => step(1));
+  }
+  // En yeni gün izlenirken beş dakikada bir dizine bakılır; yeni veri geldiyse görünüm saklanıp sayfa yenilenir.
+  if (loaded.following) {
+    setInterval(async () => {
+      const fresh = await loadIndex();
+      const state = store.get();
+      if (!fresh || fresh.updatedAt === index.updatedAt || state.playing) return;
+      try {
+        // Kullanıcı saati kendisi değiştirmediyse yenilenen sayfa yeni "son veri" anında açılır.
+        const view = { date: loaded.date, step: state.step === initialStep ? null : state.step, selected: state.selected, view: state.view };
+        sessionStorage.setItem("restore", JSON.stringify(view));
+      } catch {
+        // depolama kapalıysa görünüm sıfırlanır, veri yine yenilenir
+      }
+      location.reload();
+    }, 5 * 60000);
+  }
+
   function renderAll(state) {
-    if (!fmt || fmt.lang !== state.lang) fmt = formatters(state.lang);
+    if (!fmt || fmt.lang !== state.lang) {
+      fmt = formatters(state.lang);
+      renderDayPicker();
+    }
     renderChrome(state);
     renderTime(state);
     renderMap(state);

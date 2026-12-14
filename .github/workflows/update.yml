@@ -1,0 +1,96 @@
+# Siteyi kendiliğinden günceller: biten günleri kesinleştirip depoya kaydeder, süren günün verisini
+# toplar, siteyi derler ve GitHub Pages'e yayımlar.
+# Saatte bir, main dalına her gönderimde ve Actions sekmesinden elle çalışır.
+# Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
+name: Güncelle ve yayımla
+
+on:
+  schedule:
+    # Saat başı yoğun olduğu için dakika 17
+    - cron: '17 * * * *'
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: write # kesinleşen gün dosyalarını depoya kaydetmek için
+  pages: write
+  id-token: write
+
+# Aynı anda tek çalışma; yenisi sırada bekler
+concurrency:
+  group: 'pages'
+  cancel-in-progress: false
+
+jobs:
+  update:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: lts/*
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
+      # Süren günlerin dosyası depoda tutulmaz (her saat kayıt birikmesin diye); bir önceki çalışmanın
+      # yayımladığı kopya siteden geri alınır. Böylece tahmin ve ticaret her saat yeniden çekilmez.
+      - name: Yayındaki süren günleri devral
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          mkdir -p public/data/days
+          for DAY in "$(TZ=Europe/Istanbul date -d yesterday +%F)" "$(TZ=Europe/Istanbul date +%F)"; do
+            FILE="public/data/days/$DAY.json"
+            [ -f "$FILE" ] && continue
+            if curl -fsS --max-time 30 "$BASE_URL/data/days/$DAY.json" -o /tmp/day.json \
+              && DAY="$DAY" node -e "if (JSON.parse(require('fs').readFileSync('/tmp/day.json')).meta.date !== process.env.DAY) process.exit(1)"; then
+              cp /tmp/day.json "$FILE"
+              echo "$DAY devralındı"
+            else
+              echo "$DAY için yayında dosya yok"
+            fi
+          done
+
+      # Son 7 günden kesinleşmemiş olanlar (çalışma başına en çok iki gün) tam olarak toplanır ve kaydedilir.
+      - name: Biten günleri kesinleştir ve kaydet
+        env:
+          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
+          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for ROUND in 1 2; do
+            node scripts/collect.mjs --finalize=7 --max=1
+            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
+            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
+            if git diff --cached --quiet; then break; fi
+            git commit -m "Veri: kesinleşen gün"
+            git push || { git pull --rebase && git push; }
+          done
+
+      - name: Süren günleri topla
+        env:
+          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
+          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+        run: node scripts/collect.mjs --live
+
+      - name: Build
+        run: npm run build
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: './dist'
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
