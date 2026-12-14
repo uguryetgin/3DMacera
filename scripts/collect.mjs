@@ -183,7 +183,7 @@ async function collectEpias(date, startMs, { extras }) {
   };
   const generationItems = await get("generation");
   if (!generationItems) return { zones: {}, problems };
-  const { generation, resolutionMinutes, notes } = epias.convertGeneration(generationItems, sourceIds, startMs, STEPS, STEP_MINUTES);
+  const { generation, resolutionMinutes, notes, international } = epias.convertGeneration(generationItems, sourceIds, startMs, STEPS, STEP_MINUTES);
   for (const note of notes) problems.push(`TR: ${note}`);
   if (!generation) return { zones: {}, problems };
   const zone = { generation, demand: new Array(STEPS).fill(null), resolutionMinutes };
@@ -198,6 +198,8 @@ async function collectEpias(date, startMs, { extras }) {
     const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
     if (trade) zone.trade = trade;
     else if (nominal) problems.push(describe("nominal", nominal));
+    // Geçici denetim: "Uluslararası" kaleminin işaretini görmek için birkaç saatlik değer.
+    if (international) annotate("notice", `TR uluslararası (MW) 00,04,08,12,16,20: ${[0, 16, 32, 48, 64, 80].map((i) => international[i]).join(", ")}`);
   }
   const filled = (values) => values.filter((v) => v !== null).length;
   const summary = `TR üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`;
