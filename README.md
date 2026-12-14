@@ -21,9 +21,17 @@ yatay renk bantlarıyla boyanır.
 - Fiyat kipi: haritanın üstündeki "Üretim | Fiyat" düğmesiyle ülkeler gün öncesi piyasa fiyatına göre tek
   renkle boyanır; panelde gün içi fiyat grafiği vardır. Türkiye için TL karşılığı da gösterilir.
 - Gün özeti çizelgesi (haritanın altında): fiyat, ülkeler arası fiyat farkı, rüzgâr, güneş, talep ve sınır akışı
-  şeritleri; her şeritte gün içi çizgi ve olay kutuları. Bir olay, günün en yüksek ya da en düşük yüzde 20'lik
-  diliminde en az 30 dakika süren aralıktır (güneşte: en yüksek değerin yüzde 90'ının üstü; sınır akışında:
-  ithalat ve ihracat dönemleri). Çizelgeye tıklamak o saate, kutuya tıklamak olayın en uç anına götürür.
+  şeritleri; her şeritte gün içi çizgi ve olay kutuları. Her şeritte en çok bir tepe (▲) ve bir dip (▼) kutusu
+  vardır: günün en yüksek ve en düşük anı; kutu, değerin bu uca yakın kaldığı (günün değer aralığının yüzde 5'i
+  içinde) dönemi kapsar. Sınır akışında kutular ithalat ve ihracat dönemleridir. Süren günde verisi henüz
+  yayımlanmamış kısım taralıdır. Çizelgeye tıklamak o saate, kutuya tıklamak olayın en uç anına götürür.
+- Türkiye kıyası (sağ panel): seçili anda Türkiye ile Türkiye hariç Avrupa'nın (ya da seçili ülkenin) fiyatı,
+  yenilenebilir ve fosil payları, talebi ve üretim karışımı; altında gün boyu iki fiyatın grafiği.
+- Türkiye dahil / hariç: ülke seçili değilken her toplam ve ortalama iki kez verilir (panel, tablolar, grafikler
+  ve gün özeti; grafiklerde Türkiye hariç kesikli çizgidir).
+- Ortalama fiyat, fiyatı olan ülkelerin **o günkü ortalama talebine göre ağırlıklı** ortalamasıdır; talep
+  verisi olmayan ülke (ör. Danimarka) ortalamaya girmez. Ağırlık günlük olduğu için talebi henüz yayımlanmamış
+  saatlerde de ortalama hesaplanır.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
   olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.

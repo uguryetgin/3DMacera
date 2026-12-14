@@ -89,15 +89,18 @@ export function createTimeline(container, { onScrub }) {
       const label = el("div", "tl-label", undefined, row);
       el("span", "tl-name", lane.label, label);
       const valueCell = el("span", "tl-value", "", label);
+      const altCell = lane.alt ? el("span", "tl-value-alt", "", label) : null;
       const track = el("div", "tl-track", undefined, row);
       const present = (lane.values || []).filter((v) => v != null);
       if (present.length === 0) {
         el("span", "tl-empty", lane.empty || "", track);
-        return { lane, valueCell };
+        return { lane, valueCell, altCell };
       }
+      // İkinci seri (ör. Türkiye hariç) aynı ölçekte çizilir; ölçek ikisini birlikte kapsar.
+      const scaled = [...present, ...(lane.alt || []).filter((v) => v != null)];
       // Çizgi: konteynerle birlikte yatayda esner, çizgi kalınlığı sabit kalır.
-      const low = lane.zeroBased ? Math.min(0, ...present) : Math.min(...present);
-      const high = Math.max(...present, lane.zeroBased ? 0 : -Infinity);
+      const low = lane.zeroBased ? Math.min(0, ...scaled) : Math.min(...scaled);
+      const high = Math.max(...scaled, lane.zeroBased ? 0 : -Infinity);
       const svg = document.createElementNS(NS, "svg");
       svg.setAttribute("class", "tl-spark");
       svg.setAttribute("viewBox", `0 0 ${model.stepCount} 100`);
@@ -114,6 +117,13 @@ export function createTimeline(container, { onScrub }) {
         const hatch = el("div", "tl-pending", undefined, track);
         hatch.style.setProperty("left", `${(lane.pending.from / model.stepCount) * 100}%`);
         hatch.style.setProperty("width", `${((lane.pending.to + 1 - lane.pending.from) / model.stepCount) * 100}%`);
+      }
+      if (lane.alt) {
+        const altPath = document.createElementNS(NS, "path");
+        altPath.setAttribute("class", "tl-spark-alt");
+        altPath.setAttribute("d", sparkPath(lane.alt, low, high));
+        altPath.setAttribute("stroke", lane.color);
+        svg.appendChild(altPath);
       }
       const path = document.createElementNS(NS, "path");
       path.setAttribute("d", sparkPath(lane.values, low, high));
@@ -134,7 +144,7 @@ export function createTimeline(container, { onScrub }) {
         return { event, button, text, options: [event.text, ...(event.shorts || [])], level: 0 };
       });
       layouts.push({ container: events, boxes, fit: lane.fitEvents });
-      return { lane, valueCell };
+      return { lane, valueCell, altCell };
     });
     for (const { container, boxes, fit } of layouts.splice(0)) (fit ? fitBoxes : shortenTexts)(container, boxes);
   }
@@ -212,7 +222,10 @@ export function createTimeline(container, { onScrub }) {
       build();
     }
     place(cursorLine, model.cursor);
-    for (const { lane, valueCell } of lanes) valueCell.textContent = lane.valueText(model.cursor);
+    for (const { lane, valueCell, altCell } of lanes) {
+      valueCell.textContent = lane.valueText(model.cursor);
+      if (altCell) altCell.textContent = lane.altText(model.cursor);
+    }
   }
 
   // Genişlik değişince yazıların sığıp sığmadığı yeniden ölçülür.

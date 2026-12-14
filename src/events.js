@@ -1,16 +1,6 @@
 // Gün içi serilerden "olay" aralıkları çıkarır: günün en yüksek ve en düşük anı, ithalat ve ihracat
 // dönemleri. Kurallar bilerek basittir ki çizelgede görülen her kutu açıklanabilsin.
 
-// Boş olmayan değerlerin q'uncu dilim değeri (0-1), doğrusal ara değerlemeyle.
-export function quantile(values, q) {
-  const sorted = values.filter((v) => v != null).sort((a, b) => a - b);
-  if (sorted.length === 0) return null;
-  const position = (sorted.length - 1) * q;
-  const below = Math.floor(position);
-  const above = Math.min(below + 1, sorted.length - 1);
-  return sorted[below] + (sorted[above] - sorted[below]) * (position - below);
-}
-
 // Koşulu sağlayan ardışık adımların aralıkları: [{ from, to }]. Aralarında en çok maxGap adım olan
 // aralıklar birleştirilir (eşiğin çevresinde gidip gelen değer tek olay sayılsın diye); sonuçta minLength
 // adımdan kısa kalanlar atılır.

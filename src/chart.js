@@ -98,6 +98,10 @@ export function createChart(container, { onScrub }) {
         layers.push({ series, low: null, high: series.values, filled: (i) => series.values[i] != null });
       }
     }
+    // Üst çizgiler: yığılmış alanın üzerine ayrı çizgi olarak çizilen seriler (ör. Türkiye hariç toplam).
+    for (const series of model.overlay || []) {
+      layers.push({ series, low: null, high: series.values, filled: (i) => series.values[i] != null, overlay: true });
+    }
     let min = 0;
     let max = 0;
     for (const layer of layers) {
@@ -145,12 +149,13 @@ export function createChart(container, { onScrub }) {
       for (const [from, to] of runs(layer.filled, n)) {
         const upper = [];
         for (let i = from; i <= to; i++) upper.push(`${x(i).toFixed(1)},${y(layer.high[i]).toFixed(1)}`);
-        if (model.stacked || series.area) {
+        const banded = model.stacked && !layer.overlay;
+        if (banded || series.area) {
           const lower = [];
           for (let i = to; i >= from; i--) lower.push(`${x(i).toFixed(1)},${y(layer.low ? layer.low[i] : 0).toFixed(1)}`);
-          svgNode("path", { class: model.stacked ? "chart-band" : "chart-wash", d: `M${upper.join("L")}L${lower.join("L")}Z`, fill: series.color }, svg);
+          svgNode("path", { class: banded ? "chart-band" : "chart-wash", d: `M${upper.join("L")}L${lower.join("L")}Z`, fill: series.color }, svg);
         }
-        const line = svgNode("path", { class: model.stacked ? "chart-edge" : "chart-line", d: `M${upper.join("L")}`, stroke: series.color }, svg);
+        const line = svgNode("path", { class: banded ? "chart-edge" : "chart-line", d: `M${upper.join("L")}`, stroke: series.color }, svg);
         if (series.dash) line.setAttribute("stroke-dasharray", "5 4");
       }
     }
@@ -177,17 +182,26 @@ export function createChart(container, { onScrub }) {
   }
 
   // Değer kutusu: saat, sonra her seri için önce değer, sonra ad.
+  const allSeries = () => [...model.series, ...(model.overlay || [])];
+
   function showTip(at, width) {
     hoverLine.setAttribute("x1", scale.x(at));
     hoverLine.setAttribute("x2", scale.x(at));
     hoverLine.setAttribute("visibility", "visible");
     tip.replaceChildren(htmlNode("p", "tip-title", model.timeLabel(at)));
-    for (const series of model.series) {
+    for (const series of allSeries()) {
       const row = htmlNode("p", "tip-row", undefined, tip);
       const key = htmlNode("span", series.dash ? "key key-dash" : "key", undefined, row);
       key.style.setProperty("color", series.color);
       htmlNode("span", "tip-value", series.values[at] == null ? "—" : model.format(series.values[at]), row);
       htmlNode("span", "tip-name", series.label, row);
+    }
+    // Çizgisi olmayan ek değerler (ör. Türkiye hariç toplamlar) ayrı satırlarda
+    for (const extra of model.tipExtra?.(at) || []) {
+      const row = htmlNode("p", "tip-row tip-extra", undefined, tip);
+      htmlNode("span", "key key-none", undefined, row);
+      htmlNode("span", "tip-value", extra.value == null ? "—" : model.format(extra.value), row);
+      htmlNode("span", "tip-name", extra.label, row);
     }
     // Boşluğun nedeni (ör. bir ülkenin verisi eksik) değerlerin altında yazılır.
     const note = model.noteAt?.(at);
@@ -202,12 +216,12 @@ export function createChart(container, { onScrub }) {
     const table = htmlNode("table");
     const head = htmlNode("tr", "", undefined, htmlNode("thead", "", undefined, table));
     htmlNode("th", "", model.timeHeader, head);
-    for (const series of model.series) htmlNode("th", "num", series.label, head);
+    for (const series of allSeries()) htmlNode("th", "num", series.label, head);
     const rows = htmlNode("tbody", "", undefined, table);
     for (let i = 0; i < model.stepCount; i++) {
       const row = htmlNode("tr", "", undefined, rows);
       htmlNode("th", "", model.timeLabel(i), row);
-      for (const series of model.series) htmlNode("td", "num", series.values[i] == null ? "—" : model.format(series.values[i]), row);
+      for (const series of allSeries()) htmlNode("td", "num", series.values[i] == null ? "—" : model.format(series.values[i]), row);
     }
     tableWrap.replaceChildren(table);
   }
