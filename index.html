@@ -29,10 +29,18 @@
         <div class="table-wrap" id="table-wrap" hidden>
           <table id="table"></table>
         </div>
+        <div class="timebar">
+          <button type="button" class="ghost" id="play" aria-pressed="false"></button>
+          <p class="clock"><span id="time-clock"></span> <span class="tz" id="time-zone"></span></p>
+          <div class="slider">
+            <input type="range" id="time" min="0" max="95" step="1" />
+            <div class="ticks" id="ticks" aria-hidden="true"></div>
+          </div>
+        </div>
         <div class="legend" id="legend"></div>
       </section>
 
-      <aside class="card panel" aria-live="polite">
+      <aside class="card panel" id="panel" aria-live="polite">
         <h2 id="mix-title"></h2>
         <p class="scope" id="mix-scope"></p>
         <p class="stat"><span id="mix-total"></span> <span class="unit">GW</span></p>

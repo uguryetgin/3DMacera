@@ -168,6 +168,91 @@ button:focus-visible,
   font-weight: 600;
 }
 
+/* Gece tarafı ve gün doğumu/batımı çizgisi */
+.night {
+  fill: #000;
+  fill-opacity: 0.5;
+  pointer-events: none;
+}
+.terminator-halo {
+  fill: none;
+  stroke: var(--surface);
+  stroke-width: 3.5;
+  stroke-opacity: 0.7;
+  pointer-events: none;
+}
+.terminator {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+/* Zaman çubuğu */
+.timebar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--hairline);
+}
+.timebar .ghost {
+  min-width: 84px;
+}
+.clock {
+  margin: 0;
+  white-space: nowrap;
+}
+#time-clock {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tz {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.slider {
+  flex: 1;
+  min-width: 180px;
+}
+.slider input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.ticks {
+  position: relative;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.ticks .first {
+  transform: none;
+}
+.ticks .last {
+  transform: translateX(-100%);
+}
+.swatch-night {
+  background: #000;
+  border: 1px solid var(--ink-2);
+}
+.line-key {
+  display: inline-block;
+  width: 18px;
+  border-top: 2px dashed var(--ink);
+  flex: none;
+}
+
 /* İpucu */
 .tooltip {
   position: absolute;

@@ -19,6 +19,8 @@ export function createMap(svg, geo, sources, handlers) {
   let hoverRing = null;
   let selectRing = null;
   let lastView = null;
+  let pathFor = null;
+  let nightLayers = [];
 
   // Boyut değişince her şeyi yeniden kurar.
   function layout() {
@@ -34,11 +36,14 @@ export function createMap(svg, geo, sources, handlers) {
       .rotate([-15, -52])
       .fitExtent([[16, 16], [width - 16, height - 16]], geo.zones);
     const path = geoPath(projection);
+    pathFor = path;
 
     node("path", { class: "land", d: path(geo.land) }, svg);
     const defs = node("defs", {}, svg);
     const bandLayer = node("g", {}, svg);
     const outlineLayer = node("g", {}, svg);
+    // Gece gölgesi bantların üstüne, etiketlerin altına gelir.
+    nightLayers = ["night", "terminator-halo", "terminator"].map((name) => node("path", { class: name }, svg));
     const labelLayer = node("g", { class: "labels", "aria-hidden": "true" }, svg);
     hoverRing = node("path", { class: "ring ring-hover" }, svg);
     selectRing = node("path", { class: "ring ring-select" }, svg);
@@ -84,7 +89,8 @@ export function createMap(svg, geo, sources, handlers) {
     if (lastView) render(lastView);
   }
 
-  // view: { mixOf(id) -> { values: [MW...], total }, labelOf(id), ariaOf(id), hover, selected }
+  // view: { mixOf(id) -> { values: [MW...], total }, labelOf(id), ariaOf(id), hover, selected,
+  //         night: gece yarıküresi (GeoJSON) }
   function render(view) {
     lastView = view;
     for (const zone of zones) {
@@ -123,6 +129,8 @@ export function createMap(svg, geo, sources, handlers) {
         box.setAttribute("height", 22);
       }
     }
+    const night = (view.night && pathFor && pathFor(view.night)) || "";
+    for (const layer of nightLayers) layer.setAttribute("d", night);
     const byId = (id) => zones.find((z) => z.id === id);
     hoverRing?.setAttribute("d", byId(view.hover)?.d ?? "");
     selectRing?.setAttribute("d", byId(view.selected)?.d ?? "");

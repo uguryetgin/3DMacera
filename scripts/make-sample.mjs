@@ -4,9 +4,12 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { geoCentroid } from "d3-geo";
 import { SOURCES } from "../src/config.js";
+import { subsolarPoint, sunHeight } from "../src/sun.js";
 
 const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
+// Dosya, Türkiye saatiyle bir günü kapsar: 4 Aralık 2026 00:00 (UTC+3) = 3 Aralık 21:00 UTC.
+const START_MS = Date.UTC(2026, 11, 3, 21);
 
 // Ülke başına tipik güçler (MW): hydro, gas, wind, solar (öğle tepe), coal, nuclear, other
 const TYPICAL = {
@@ -80,16 +83,18 @@ for (const f of geo.zones.features) {
   const rand = mulberry32([...id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
   const windFactor = smoothNoise(rand, 0.55, 1.35);
   const cloud = smoothNoise(rand, 0.6, 1);
-  const dayLength = Math.min(11, Math.max(4.5, 9.5 - (lat - 45) * 0.25)); // Aralık ayı, saat
 
   const generation = Object.fromEntries(SOURCES.map((s) => [s.id, []]));
   const demand = [];
   const price = [];
   for (let i = 0; i < STEPS; i++) {
-    const utcHour = (i * STEP_MINUTES) / 60;
+    const timeMs = START_MS + i * STEP_MINUTES * 60000;
+    const utcHour = (timeMs / 3600000) % 24;
     const localHour = (utcHour + lon / 15 + 24) % 24;
     const load = demandShape(localHour);
-    const sun = Math.max(0, Math.cos(((localHour - 12) / dayLength) * Math.PI));
+    // Güneş üretimi gerçek güneş yüksekliğini izler; böylece haritadaki gece çizgisiyle tutarlıdır.
+    const noonHeight = Math.cos(((lat - subsolarPoint(timeMs)[1]) * Math.PI) / 180);
+    const sun = noonHeight > 0.03 ? Math.max(0, sunHeight(timeMs, lon, lat)) / noonHeight : 0;
     const [hydro, gas, wind, solar, coal, nuclear, other] = typical;
     const row = {
       hydro: hydro * (0.55 + 0.5 * load),
@@ -119,7 +124,8 @@ const out = {
   meta: {
     sample: true,
     date: "2026-12-04",
-    timezone: "UTC",
+    timezone: "Europe/Istanbul",
+    start: new Date(START_MS).toISOString(),
     stepMinutes: STEP_MINUTES,
     unit: { generation: "MW", demand: "MW", price: "EUR/MWh" },
   },

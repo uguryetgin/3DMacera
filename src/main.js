@@ -2,6 +2,7 @@ import "./style.css";
 import { SOURCES, TEXT } from "./config.js";
 import { createStore } from "./state.js";
 import { createMap } from "./map.js";
+import { nightPolygon } from "./sun.js";
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -38,8 +39,15 @@ async function loadJson(path) {
 async function init() {
   const [geo, day] = await Promise.all([loadJson("geo/countries.json"), loadJson("data/sample-day.json")]);
   const zoneIds = geo.zones.features.map((f) => f.properties.id).filter((id) => day.zones[id]);
-  const noonStep = Math.round((12 * 60) / day.meta.stepMinutes);
-  const store = createStore({ lang: initialLang(), step: noonStep, hover: null, selected: null, view: "map" });
+  // Dosya bir günü kapsar; adımlar başlangıç anından itibaren sayılır ve dönemin başını gösterir.
+  const startMs = Date.parse(day.meta.start);
+  const stepMs = day.meta.stepMinutes * 60000;
+  const stepCount = day.zones[zoneIds[0]].demand.length;
+  const timeOf = (step) => startMs + step * stepMs;
+  const noonStep = Math.min(stepCount - 1, Math.round((12 * 60) / day.meta.stepMinutes));
+  const store = createStore({
+    lang: initialLang(), step: noonStep, hover: null, selected: null, view: "map", playing: false,
+  });
 
   // Biçimlendiriciler dile bağlıdır (Türkçede ondalık virgül, yüzde işareti başta).
   let fmt = null;
@@ -51,7 +59,10 @@ async function init() {
       gw: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
       pct: new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 }),
       region: new Intl.DisplayNames([lang], { type: "region" }),
-      when: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }),
+      date: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: day.meta.timezone }),
+      clock: new Intl.DateTimeFormat(lang, {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: day.meta.timezone,
+      }),
     };
   }
 
@@ -122,8 +133,8 @@ async function init() {
     $("title").textContent = t.title;
     $("sample-badge").textContent = t.sample;
     $("sample-badge").hidden = !day.meta.sample;
-    const moment = new Date(`${day.meta.date}T00:00:00Z`).getTime() + state.step * day.meta.stepMinutes * 60000;
-    $("when").textContent = `${fmt.when.format(moment)} UTC`;
+    $("time-zone").textContent = t.timeZone;
+    $("time").setAttribute("aria-label", t.timeLabel);
     $("view-map").textContent = t.map;
     $("view-table").textContent = t.table;
     $("view-map").setAttribute("aria-pressed", String(state.view === "map"));
@@ -144,12 +155,30 @@ async function init() {
       item.append(swatch(source.color), make("span", "", sourceName(source)));
       legend.append(item);
     }
+    const night = make("span", "legend-item");
+    night.append(make("span", "swatch swatch-night"), make("span", "", t.night));
+    const line = make("span", "legend-item");
+    line.append(make("span", "line-key"), make("span", "", t.terminator));
+    legend.append(night, line);
+  }
+
+  function renderTime(state) {
+    const clock = fmt.clock.format(timeOf(state.step));
+    $("when").textContent = fmt.date.format(timeOf(state.step));
+    $("time-clock").textContent = clock;
+    $("time").value = String(state.step);
+    $("time").setAttribute("aria-valuetext", `${clock} ${fmt.t.timeZone}`);
+    $("play").textContent = state.playing ? fmt.t.pause : fmt.t.play;
+    $("play").setAttribute("aria-pressed", String(state.playing));
+    // Oynatma sırasında ekran okuyucu saniyede dört kez konuşmasın.
+    $("panel").setAttribute("aria-live", state.playing ? "off" : "polite");
   }
 
   function renderMap(state) {
     map.render({
       hover: state.hover,
       selected: state.selected,
+      night: nightPolygon(timeOf(state.step)),
       mixOf: (id) => mixOf(id, state.step),
       labelOf: (id) => fmt.gw.format(mixOf(id, state.step).total / 1000),
       ariaOf: (id) => `${nameOf(id)}: ${fmt.gw.format(mixOf(id, state.step).total / 1000)} GW`,
@@ -222,9 +251,10 @@ async function init() {
   function renderAll(state) {
     if (!fmt || fmt.lang !== state.lang) fmt = formatters(state.lang);
     renderChrome(state);
+    renderTime(state);
     renderMap(state);
     renderPanel(state);
-    renderTable(state);
+    if (state.view === "table") renderTable(state);
     renderTooltip(state);
   }
 
@@ -240,7 +270,33 @@ async function init() {
   $("view-map").addEventListener("click", () => store.set({ view: "map" }));
   $("view-table").addEventListener("click", () => store.set({ view: "table", hover: null }));
 
+  // Zaman kaydırıcı ve oynatma: her 250 ms'de bir adım (15 dakika) ilerler, gün sonunda durur.
+  const slider = $("time");
+  slider.max = String(stepCount - 1);
+  // Saat işaretleri kaydırıcı topuzunun gerçek konumuna göre yerleşir (topuz 16 px varsayılır).
+  for (const hour of [0, 6, 12, 18, 24]) {
+    const fraction = (hour * 60) / day.meta.stepMinutes / (stepCount - 1);
+    const tick = make("span", hour === 0 ? "first" : hour === 24 ? "last" : "", `${String(hour).padStart(2, "0")}:00`);
+    tick.style.setProperty("left", `calc(8px + (100% - 16px) * ${fraction.toFixed(4)})`);
+    $("ticks").append(tick);
+  }
+  slider.addEventListener("input", () => store.set({ step: Number(slider.value), playing: false }));
+  $("play").addEventListener("click", () => {
+    const { playing, step } = store.get();
+    store.set(playing ? { playing: false } : { playing: true, step: step >= stepCount - 1 ? 0 : step });
+  });
+  let timer = null;
+  function tick() {
+    const { step } = store.get();
+    store.set(step >= stepCount - 1 ? { playing: false } : { step: step + 1 });
+  }
+
   store.subscribe((state) => {
+    if (state.playing && !timer) timer = setInterval(tick, 250);
+    if (!state.playing && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
     renderAll(state);
     if (state.view === "map" && $("map").childElementCount === 0) map.layout();
   });
