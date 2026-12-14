@@ -189,6 +189,9 @@ export function createChart(container, { onScrub }) {
       htmlNode("span", "tip-value", series.values[at] == null ? "—" : model.format(series.values[at]), row);
       htmlNode("span", "tip-name", series.label, row);
     }
+    // Boşluğun nedeni (ör. bir ülkenin verisi eksik) değerlerin altında yazılır.
+    const note = model.noteAt?.(at);
+    if (note) htmlNode("p", "tip-note", note, tip);
     tip.hidden = false;
     const onLeft = scale.x(at) > width / 2;
     tip.style.setProperty("left", onLeft ? "auto" : `${scale.x(at) + 10}px`);

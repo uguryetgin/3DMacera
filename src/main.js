@@ -469,11 +469,20 @@ async function init() {
       return filled > 0 && (list.length === 1 || filled >= 0.95 * (rangeEnd + 1));
     };
     const members = list.filter(covered);
+    // missing[i]: o adımda değer vermeyen toplam üyeleri (boşluğun nedeni olarak gösterilir).
+    const missing = stepList.map((i) => (i <= rangeEnd ? members.filter((zone) => pick(zone, i) == null) : []));
     const values = stepList.map((i) =>
       members.length > 0 && members.every((zone) => pick(zone, i) != null) ? members.reduce((sum, zone) => sum + pick(zone, i), 0) : null,
     );
-    return { values, count: members.length };
+    return { values, count: members.length, missing };
   }
+
+  // Boşluk notu: birkaç toplamın aynı adımdaki eksik ülkeleri birleştirilir; üç ülkeye kadar adlar yazılır.
+  const gapNote = (sums) => (step) => {
+    const zones = [...new Set(sums.flatMap((sum) => sum.missing[step] || []))];
+    if (zones.length === 0) return null;
+    return zones.length <= 3 ? fmt.t.missingData(zones.map(nameOf).join(", ")) : fmt.t.missingData(null, zones.length);
+  };
 
   const seriesCache = new Map();
   function daySeries(id) {
@@ -489,25 +498,38 @@ async function init() {
     const withForecast = (type) => list.filter((z) => day.zones[z]?.forecast?.[type]);
     const forecastPair = (type) => {
       const members = withForecast(type);
+      // Kaynak tahminle birlikte aynı santrallerin gerçekleşen üretimini de veriyorsa o kullanılır.
+      const actual = sumOver(members, (z, i) => (day.zones[z].forecast[`${type}Actual`] || day.zones[z].generation[type])[i]);
+      const forecast = sumOver(members, (z, i) => day.zones[z].forecast[type][i]);
       return {
         count: members.length,
-        // Kaynak tahminle birlikte aynı santrallerin gerçekleşen üretimini de veriyorsa o kullanılır.
-        actual: sumOver(members, (z, i) => (day.zones[z].forecast[`${type}Actual`] || day.zones[z].generation[type])[i]).values,
+        actual: actual.values,
         kinds: new Set(members.map((z) => day.zones[z].forecastType || "day-ahead")),
-        forecast: sumOver(members, (z, i) => day.zones[z].forecast[type][i]).values,
+        forecast: forecast.values,
+        sums: [actual, forecast],
       };
     };
     // Talep ve üretim aynı ülkeler üzerinden toplanır: ikisi için de kesintisiz veri verenler.
     const both = sumOver(withDemand, (z, i) => (day.zones[z].demand[i] == null || totalOf(z, i) == null ? null : 1));
     const sumMembers = (pick) => sumOver(withDemand, (z, i) => (day.zones[z].demand[i] == null || totalOf(z, i) == null ? null : pick(z, i))).values;
+    const wind = forecastPair("wind");
+    const solar = forecastPair("solar");
     const result = {
       generation,
       demandCount: both.count,
       demand: sumMembers((z, i) => day.zones[z].demand[i]),
       demandGeneration: sumMembers(totalOf),
-      wind: forecastPair("wind"),
-      solar: forecastPair("solar"),
+      wind,
+      solar,
       trade: id ? day.zones[id]?.trade || null : null,
+      // Grafiklerde boşluğun üzerine gelince gösterilen not
+      notes: {
+        generation: gapNote(generation),
+        demand: gapNote([both]),
+        forecast: gapNote([...wind.sums, ...solar.sums]),
+        wind: gapNote([generation[SOURCES.findIndex((s) => s.id === "wind")]]),
+        solar: gapNote([generation[SOURCES.findIndex((s) => s.id === "solar")]]),
+      },
     };
     seriesCache.set(id, result);
     return result;
@@ -538,6 +560,7 @@ async function init() {
       key: `generation:${id}:${state.lang}`,
       title: titled(t.chartGen, Math.max(0, ...data.generation.map((g) => g.count))),
       stacked: true,
+      noteAt: data.notes.generation,
       series: SOURCES.map((s, i) => ({ id: s.id, label: sourceName(s), color: s.color, values: data.generation[i].values })),
       empty: hasAny(data.generation[0].values) ? null : t.noData,
     });
@@ -550,6 +573,7 @@ async function init() {
       ...common,
       key: `demand:${id}:${state.lang}`,
       title: titled(t.chartDemand, data.demandCount),
+      noteAt: data.notes.demand,
       series: demandSeries,
       legend: demandSeries,
       empty: hasAny(data.demand) ? null : t.noData,
@@ -596,6 +620,7 @@ async function init() {
       ...common,
       key: `forecast:${id}:${state.lang}:${forecastWord}`,
       title: titled(t.chartForecast, Math.max(data.wind.count, data.solar.count)),
+      noteAt: data.notes.forecast,
       series: forecastSeries,
       legend: [
         ...(data.wind.count > 0 ? [{ label: sourceName(wind), color: wind.color }] : []),
@@ -709,16 +734,19 @@ async function init() {
     if (timelineCache.has(cacheKey)) return timelineCache.get(cacheKey);
     const { t } = fmt;
     const data = daySeries(id);
-    const span = (event) => `${fmt.clock.format(timeOf(event.from))}–${fmt.clock.format(timeOf(event.to + 1))}`;
+    // Günün sonuna kadar süren olayın bitişi ertesi günün 00:00'ı değil, 24:00 olarak yazılır.
+    const span = (event) => `${fmt.clock.format(timeOf(event.from))}–${event.to + 1 >= stepCount ? "24:00" : fmt.clock.format(timeOf(event.to + 1))}`;
     const gw = (v) => `${fmt.gw.format(v / 1000)} GW`;
     const eur = (v) => `${fmt.price.format(v)} EUR/MWh`;
     const arrow = { high: "▲", low: "▼" };
+    // Kutuya sığmayan yazının kısa biçimleri, uzundan kısaya: ok + değer ve birim, ok + sayı, yalnızca ok.
+    const shortsOf = (mark, formatted) => [...new Set([`${mark} ${formatted}`, `${mark} ${formatted.split(" ")[0]}`, mark])];
     // Bir serinin yüksek/düşük olayları; names: { high, low } kutu yazıları.
     const marked = (values, names, format, options) =>
       extremes(values, options).map((event) => ({
         ...event,
         text: `${arrow[event.kind]} ${names[event.kind]} · ${format(event.value)}`,
-        short: arrow[event.kind],
+        shorts: shortsOf(arrow[event.kind], format(event.value)),
         detail: `${names[event.kind]}: ${format(event.value)} · ${span(event)}`,
       }));
     const lane = (laneId, label, color, values, events, format, extra = {}) => ({
@@ -743,7 +771,7 @@ async function init() {
       return {
         ...event,
         text: `▲ ${t.evGap} · ${eur(event.value)}`,
-        short: "▲",
+        shorts: shortsOf("▲", eur(event.value)),
         detail: `${t.laneSpread}: ${eur(event.value)} · ${span(event)} · ${t.cheapest} ${nameOf(at.low.zone)} ${fmt.price.format(at.low.value)}, ${t.priciest} ${nameOf(at.high.zone)} ${fmt.price.format(at.high.value)}`,
       };
     });
@@ -757,15 +785,15 @@ async function init() {
     const tradeEvents = directions(net).map((event) => {
       const word = event.kind === "import" ? t.importWord : t.exportWord;
       const amount = `${fmt.mw.format(Math.abs(event.value))} MW`;
-      return { ...event, text: `${word} · ${t.average} ${amount}`, detail: `${nameOf(tradeZone)} ${word}: ${t.average} ${amount} · ${span(event)}` };
+      return { ...event, text: `${word} · ${t.average} ${amount}`, shorts: [`${word} · ${amount}`, amount], detail: `${nameOf(tradeZone)} ${word}: ${t.average} ${amount} · ${span(event)}` };
     });
 
     const lanes = [
       lane("price", id ? t.priceWord : t.medianPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice }),
       lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice }),
-      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw),
-      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { high: 0.9 * solarMax, low: null }) : [], gw, { zeroBased: true }),
-      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw),
+      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw, { noteAt: data.notes.wind }),
+      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { high: 0.9 * solarMax, low: null }) : [], gw, { zeroBased: true, noteAt: data.notes.solar }),
+      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand }),
       lane("trade", `${t.laneTrade} · ${nameOf(tradeZone)}`, INK, net, tradeEvents, (v) => `${fmt.mw.format(Math.abs(v))} MW ${v > 0 ? t.importWord : v < 0 ? t.exportWord : ""}`.trim(), { zeroBased: true }),
     ];
     timelineCache.set(cacheKey, lanes);
