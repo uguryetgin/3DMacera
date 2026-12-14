@@ -4,9 +4,8 @@ Avrupa ülkelerinin ve Türkiye'nin elektrik üretim karışımını harita üze
 tamamen durağan (sunucusuz) bir web sayfası. Her ülke, üretim kaynaklarının payına göre
 yatay renk bantlarıyla boyanır.
 
-> **Durum:** Site kendiliğinden güncellenir. Avrupa verisi Energy-Charts'tan, Türkiye verisi EPİAŞ'tan gelir.
-> Birleşik Krallık "Veri yok" görünür: kaynaktaki veri ülkenin yalnızca küçük bir bölümünü kapsadığı için
-> kullanılmamıştır.
+> **Durum:** Site kendiliğinden güncellenir. Avrupa verisi Energy-Charts'tan, Türkiye verisi EPİAŞ'tan,
+> Danimarka verisi Energinet'ten, Büyük Britanya verisi NESO'dan gelir.
 
 ## Neler var
 
@@ -126,6 +125,25 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 - Gerçek zamanlı üretim, lisanssız santralleri (özellikle çatı ve arazi güneşini) içermez; bu yüzden
   Türkiye'de güneş payı olduğundan düşük, gündüz saatlerinde üretim talepten belirgin biçimde az görünür.
 
+## Danimarka ve Büyük Britanya verisi
+
+- **Danimarka** ([Energinet, Energi Data Service](https://www.energidataservice.dk), CC BY 4.0): beş dakikalık
+  gerçek zamanlı üretim ve sınır akışı (`ElectricityProdex5MinRealtime`), DK1 ve DK2 bölgelerinin toplamı,
+  15 dakikalık adımlara ortalanır. Termik santraller kaynakta yakıt türüne ayrılmadığı için "Diğer"
+  sınıfındadır. Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
+  Büyük Britanya, Norveç, İsveç). Fiyat Energy-Charts üzerinden SMARD'dan gelir (DK1, DK2).
+- **Büyük Britanya** ([NESO veri portalı](https://www.neso.energy/data-portal), NESO Open Data Licence):
+  yarım saatlik üretim karışımı ("Historic generation mix", UTC); ithalat üretim sayılmaz, pompaj depolama
+  hidroya, biyokütle "Diğer"e sayılır. Talep, günde bir kez yayımlanan "Demand Data Update" veri setinin
+  gerçekleşen değerleridir: ulusal talep (ND) + dağıtım şebekesine bağlı rüzgâr ve güneş üretimi. Talep ertesi
+  sabah geldiği için süren günde boştur; kesinleşmiş güne sonradan eklenir. Fiyat yoktur (kaynakta yayımlanabilir
+  fiyat bulunamadı). Veri Büyük Britanya'yı kapsar; Kuzey İrlanda (İrlanda ile ortak piyasada) bu veride yoktur,
+  ama haritada Birleşik Krallık'ın parçası olarak aynı renklerle görünür.
+
+```bash
+npm run collect -- --source=energinet,neso --patch 2026-12-12   # kesinleşmiş günü bu iki kaynakla tamamlar
+```
+
 ## Veri dosyası biçimi
 
 `public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
@@ -156,6 +174,13 @@ hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `m
   "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini içerir. Pompaj tüketimi ve sınır ticareti
   üretim sayılmaz. Tahmin ve ticaret verisi de aynı kaynaktan ve aynı lisansla gelir; ticaret değerleri
   GW'tan MW'a çevrilmiştir.
+- Danimarka: [Energinet](https://www.energidataservice.dk) ("Kaynak: Energinet (www.energidataservice.dk)"),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([kullanım koşulları](https://www.energidataservice.dk/terms-and-conditions));
+  fiyat veri setleri bu lisansın dışındadır ve kullanılmaz. **Değişiklik:** iki bölge toplanmış, 15 dakikaya
+  ortalanmış, termik üretim "Diğer" sınıfına konmuş, talep üretim ve net ithalattan hesaplanmıştır.
+- Büyük Britanya: NESO, [NESO Open Data Licence](https://www.neso.energy/data-portal/neso-open-licence)
+  ("Supported by National Energy SO Open Data"). **Değişiklik:** üretim kalemleri yedi sınıfa toplanmış,
+  talep ulusal talep ile gömülü rüzgâr ve güneşin toplamı olarak hesaplanmıştır.
 - Gün öncesi fiyatlar: Avrupa için Energy-Charts üzerinden, yalnızca yanıtı CC BY 4.0 lisanslı gelen teklif
   bölgeleri (kaynak: [Bundesnetzagentur | SMARD.de](https://www.smard.de)). Energy-Charts diğer bölgelerin fiyatını
   "yalnızca özel ve iç kullanım" koşuluyla verdiği için bunlar yayımlanmaz ve haritada "Veri yok" görünür.
