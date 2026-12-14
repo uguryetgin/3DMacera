@@ -1,9 +1,11 @@
-// Günlük veriyi iki kaynaktan toplar ve tek bir gün dosyasında birleştirir:
+// Günlük veriyi dört kaynaktan toplar ve tek bir gün dosyasında birleştirir:
 //  - energy-charts: Avrupa ülkeleri (energy-charts.info, Fraunhofer ISE; CC BY 4.0). Her yanıtın lisans
-//    alanı denetlenir, uymayan veri dosyaya yazılmaz.
+//    alanı denetlenir, uymayan veri dosyaya yazılmaz. Danimarka'nın fiyatı da buradan (SMARD, CC BY 4.0).
 //  - epias: Türkiye (EPİAŞ Şeffaflık Platformu). EPIAS_USERNAME ve EPIAS_PASSWORD ortam değişkenlerini
 //    ister; bunlar tanımlı değilse bu kaynak atlanır.
-// Kaynak başına üretim, talep, rüzgâr/güneş tahmini ve planlanan sınır ötesi ticaret çekilir.
+//  - energinet: Danimarka üretimi, talebi ve sınır akışı (Energi Data Service; CC BY 4.0).
+//  - neso: Büyük Britanya üretimi ve talebi (NESO veri portalı; NESO Open Data Licence).
+// Kaynak başına üretim, talep, rüzgâr/güneş tahmini ve sınır ötesi ticaret çekilir (kaynakta varsa).
 //
 // Kullanım:  npm run collect -- <günler> [seçenekler]
 //   2026-12-13 ...   belirli günler (YYYY-AA-GG)
@@ -11,10 +13,13 @@
 //   --live           süren günler: bugün ve, henüz kesinleşmediyse, dün
 //   --index          yalnızca public/data/index.json dosyasını klasördeki günlerden yeniden kurar
 //   --finalize=N     son N günden, bitmiş olup dosyası kesinleşmemiş olanlar (--max=M ile en çok M gün)
-//   --source=...     all | energy-charts | epias: yalnızca bir kaynağı günceller, diğerinin verisi korunur
+//   --source=...     all ya da virgülle ayrılmış kaynaklar (energy-charts, epias, energinet, neso): yalnızca
+//                    bunlar güncellenir, diğerlerinin verisi korunur
 //   --extras=...     on | off | auto: tahmin ve ticaret. "auto" bunları günde bir kez çeker, sonraki
 //                    çalıştırmalarda dosyadaki değerleri korur (--no-extras, off ile aynıdır)
 //   --refresh        önbelleği yok sayar, her şeyi yeniden ister
+//   --patch          belirtilen kesinleşmiş günleri yalnızca --source kaynaklarıyla tamamlar, gün kesin kalır
+//                    (ör. --source=energinet,neso --patch 2026-12-12)
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
@@ -23,6 +28,8 @@ import {
   convertPublicPower, convertForecast, convertTrade, convertPrice, BIDDING_ZONES, PUBLISHABLE_PRICE_ZONES,
 } from "./lib/energy-charts.mjs";
 import * as epias from "./lib/epias.mjs";
+import * as energinet from "./lib/energinet.mjs";
+import * as neso from "./lib/neso.mjs";
 
 const API = "https://api.energy-charts.info/v2";
 const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
@@ -30,21 +37,28 @@ const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
 const SPACING_MS = 31000; // hız sınırı: uç nokta başına dakikada 2 istek
 // Gün dosyasının içerik sürümü. Yeni bir veri türü eklendiğinde artırılır; eski sürümle kesinleşmiş son
-// günler --finalize ile yeniden toplanır. 2: gün öncesi fiyatlar.
-const DATA_VERSION = 2;
+// günler --finalize ile yeniden toplanır. 2: gün öncesi fiyatlar. 3: Danimarka ve Büyük Britanya.
+const DATA_VERSION = 3;
+// Bir önceki sürümden yalnızca yeni kaynaklar eksikse gün baştan toplanmaz, bu kaynaklarla tamamlanır.
+const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
+// Büyük Britanya'nın talep verisi günde bir kez, ertesi sabah yayımlanır; kesinleşmiş günde eksikse sonradan
+// eklenir (gün bittikten bu kadar sonra).
+const LATE_DEMAND_MS = 14 * 3600000;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
 const startOf = (date) => Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
 const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler için: { ÜLKE: "kod" }
-// Bu kaynaktan alınmayan ülkeler:
-//  TR: kaynakta yok; ayrı toplayıcıdan gelecek.
+// Üretimi bu kaynaktan alınmayan ülkeler:
+//  TR: kaynakta yok; EPİAŞ'tan gelir.
 //  GB: kaynağın "uk" verisi yalnızca birkaç yüz MW'lık bir bölümü kapsıyor ve talep içermiyor
-//      (Aralık 2026'da denetlendi); ülke toplamı gibi göstermek yanıltıcı olur.
-const NOT_COVERED = new Set(["TR", "GB"]);
+//      (Aralık 2026'da denetlendi); NESO'dan gelir.
+//  DK: kaynak bu günler için üretim verisi vermiyor; Energinet'ten gelir (fiyatı yine bu kaynaktan).
+const NOT_COVERED = new Set(["TR", "GB", "DK"]);
 // Hangi ülke hangi kaynaktan gelir: burada sayılmayan her ülke energy-charts'a aittir.
-const OWNED = { epias: ["TR"] };
-const ownerOf = (zone) => (OWNED.epias.includes(zone) ? "epias" : "energy-charts");
+const OWNED = { epias: ["TR"], energinet: ["DK"], neso: ["GB"] };
+const ALL_SOURCES = ["energy-charts", "epias", "energinet", "neso"];
+const ownerOf = (zone) => Object.keys(OWNED).find((source) => OWNED[source].includes(zone)) || "energy-charts";
 const ATTRIBUTION = {
   "energy-charts": {
     id: "energy-charts",
@@ -54,6 +68,22 @@ const ATTRIBUTION = {
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
   },
   epias: { id: "epias", name: "EPİAŞ Şeffaflık Platformu", url: "https://seffaflik.epias.com.tr" },
+  energinet: {
+    id: "energinet",
+    name: "Energinet (www.energidataservice.dk)",
+    url: "https://www.energidataservice.dk",
+    license: "CC BY 4.0",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+  },
+  neso: {
+    id: "neso",
+    name: "NESO",
+    url: "https://www.neso.energy/data-portal",
+    license: "NESO Open Data Licence",
+    licenseUrl: "https://www.neso.energy/data-portal/neso-open-licence",
+    // Lisansın istediği kaynak ifadesi, aynen
+    statement: "Supported by National Energy SO Open Data",
+  },
   // Energy-Charts'ın yayımlanabilir fiyat verisinin kaynağı
   smard: {
     id: "smard",
@@ -177,10 +207,12 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
   }
   // Gün öncesi fiyatlar: bölge başına bir istek; yalnızca CC BY 4.0 lisanslı yanıtlar kullanılır.
   const priced = [];
+  const foreignPrices = {}; // üretimi başka kaynaktan gelen ülkelerin fiyatı (ör. Danimarka)
   async function prices() {
-    // Üretim verisi gelmeyen ülkenin de fiyatı olabilir (ör. Danimarka); o yüzden tüm ülkelere bakılır.
+    // Üretimi başka kaynaktan gelen ülkenin de fiyatı burada olabilir (ör. Danimarka); o yüzden Türkiye
+    // dışındaki tüm ülkelere bakılır (Türkiye'nin fiyatı EPİAŞ'tan gelir).
     for (const zone of Object.values(ZONES).sort()) {
-      if (NOT_COVERED.has(zone)) continue;
+      if (zone === "TR") continue;
       const all = BIDDING_ZONES[zone] || [];
       const parts = {};
       for (const bzn of all.filter((id) => PUBLISHABLE_PRICE_ZONES.has(id))) {
@@ -199,14 +231,19 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
         const here = used.map((bzn) => parts[bzn][i]).filter((v) => v != null);
         return here.length ? Math.round((here.reduce((a, b) => a + b, 0) / here.length) * 100) / 100 : null;
       });
+      const price = { eur, complete: used.length === all.length, ...(all.length > 1 ? { zones: parts } : {}) };
+      if (ownerOf(zone) !== "energy-charts") {
+        foreignPrices[zone] = price;
+        continue;
+      }
       const nulls = () => new Array(STEPS).fill(null);
       zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
-      zones[zone].price = { eur, complete: used.length === all.length, ...(all.length > 1 ? { zones: parts } : {}) };
+      zones[zone].price = price;
     }
-    console.log(`  fiyat: ${Object.values(zones).filter((z) => z.price).length} ülke`);
+    console.log(`  fiyat: ${Object.values(zones).filter((z) => z.price).length + Object.keys(foreignPrices).length} ülke`);
   }
   if (extras) await Promise.all([forecasts(), trades(), prices()]);
-  return { zones, problems, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
+  return { zones, problems, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -270,6 +307,69 @@ async function collectEpias(date, startMs, { extras }) {
   return { zones: { TR: zone }, problems };
 }
 
+// Energinet ve NESO için basit JSON isteği: geçici hatada ve hız sınırında birkaç kez yeniden dener.
+async function fetchJson(url) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      // Yanıt vermeyen sunucu çalışmayı bekletmesin diye istek 60 saniyede kesilir.
+      const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(60000) });
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get("retry-after")) || 30;
+        await sleep((retryAfter + 1) * 1000);
+        continue;
+      }
+      if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) return { error: `HTTP ${response.status}` };
+      return { body: await response.json() };
+    } catch (error) {
+      if (attempt === 4) return { error: error.message };
+      await sleep(attempt * 5000);
+    }
+  }
+  return { error: "hız sınırı aşılamadı" };
+}
+
+const filledSteps = (values) => (values || []).filter((v) => v != null).length;
+
+// Danimarka: Energinet, Energi Data Service. Tek istek.
+async function collectEnerginet(date, startMs) {
+  const result = await fetchJson(energinet.url(startMs));
+  if (result.error) return { zones: {}, problems: [`DK: alınamadı (${result.error})`] };
+  const { zone, notes } = energinet.convert(result.body.records || [], sourceIds, startMs, STEPS, STEP_MINUTES);
+  const problems = notes.map((note) => `DK: ${note}`);
+  if (!zone) return { zones: {}, problems };
+  const summary = `DK üretim ${filledSteps(zone.generation[sourceIds[0]])}/${STEPS} adım, talep ${filledSteps(zone.demand)}/${STEPS}, ticaret gerçekleşen`;
+  console.log(`  ${summary}`);
+  annotate("notice", summary);
+  return { zones: { DK: zone }, problems };
+}
+
+// Büyük Britanya: NESO. Üretim ve talep için iki istek; talep ertesi sabah yayımlandığı için süren günde
+// boş kalır.
+async function collectNeso(date, startMs) {
+  const problems = [];
+  const generationResult = await fetchJson(neso.generationUrl(startMs));
+  if (generationResult.error) return { zones: {}, problems: [`GB üretim: alınamadı (${generationResult.error})`] };
+  const { generation, notes } = neso.convertGeneration(generationResult.body.result?.records || [], sourceIds, startMs, STEPS, STEP_MINUTES);
+  problems.push(...notes.map((note) => `GB: ${note}`));
+  if (!generation) return { zones: {}, problems };
+  const zone = { generation, demand: new Array(STEPS).fill(null), resolutionMinutes: 30 };
+  const demandResult = await fetchJson(neso.demandUrl(startMs));
+  if (demandResult.error) problems.push(`GB talep: alınamadı (${demandResult.error})`);
+  else zone.demand = neso.convertDemand(demandResult.body.result?.records || [], startMs, STEPS, STEP_MINUTES);
+  const summary = `GB üretim 30 dk (${filledSteps(generation[sourceIds[0]])}/${STEPS} adım), talep ${filledSteps(zone.demand)}/${STEPS}`;
+  console.log(`  ${summary}`);
+  annotate("notice", summary);
+  return { zones: { GB: zone }, problems };
+}
+
+const COLLECTORS = {
+  "energy-charts": collectEnergyCharts,
+  epias: collectEpias,
+  energinet: collectEnerginet,
+  neso: collectNeso,
+};
+
 // Bir günü toplar. Yalnızca çalıştırılan kaynakların ülkeleri yenilenir; gün dosyasındaki diğerleri korunur.
 async function collectDay(date, options) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Tarih YYYY-AA-GG biçiminde olmalı: ${date}`);
@@ -289,10 +389,11 @@ async function collectDay(date, options) {
     (previous?.meta.attribution || []).map((entry) => [entry.id || "energy-charts", { ...entry, id: entry.id || "energy-charts" }]),
   );
   const problems = [];
+  const foreignPrices = {};
   let updated = 0;
   for (const source of options.sources) {
     const sourceOptions = { ...options, extras: wantsExtras(source) };
-    const result = source === "epias" ? await collectEpias(date, startMs, sourceOptions) : await collectEnergyCharts(date, startMs, sourceOptions);
+    const result = await COLLECTORS[source](date, startMs, sourceOptions);
     if (result.skipped) {
       console.log(`  ${source} atlandı: ${result.skipped}`);
       continue;
@@ -304,8 +405,16 @@ async function collectDay(date, options) {
       problems.push(`${source}: hiç ülke verisi alınamadı; dosyadaki önceki veri korundu`);
       continue;
     }
-    for (const zone of Object.keys(zones)) if (ownerOf(zone) === source) delete zones[zone];
+    // Ülkenin fiyatı başka kaynaktan geliyorsa (ör. Danimarka) üretim yenilenirken fiyat korunur.
+    const keptPrices = {};
+    for (const zone of Object.keys(zones)) {
+      if (ownerOf(zone) !== source) continue;
+      if (zones[zone].price) keptPrices[zone] = zones[zone].price;
+      delete zones[zone];
+    }
     Object.assign(zones, result.zones);
+    for (const [zone, price] of Object.entries(keptPrices)) if (zones[zone] && !zones[zone].price) zones[zone].price = price;
+    Object.assign(foreignPrices, result.foreignPrices || {});
     // Tahmin ve ticaret bu çalıştırmada istenmediyse dosyadaki önceki değerleri korunur.
     if (sourceOptions.extras) withExtras.add(source);
     else {
@@ -317,6 +426,12 @@ async function collectDay(date, options) {
     attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
     for (const [extra, list] of Object.entries(result.alsoCredit || {})) attribution.set(extra, { ...ATTRIBUTION[extra], zones: list });
     updated++;
+  }
+  // Başka kaynaktan alınan fiyatlar ilgili ülkeye eklenir; ülkenin üretim verisi yoksa yalnız fiyatla durur.
+  for (const [zone, price] of Object.entries(foreignPrices)) {
+    const nulls = () => new Array(STEPS).fill(null);
+    zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
+    zones[zone].price = price;
   }
   for (const problem of problems) {
     console.log(`  not: ${problem}`);
@@ -335,7 +450,8 @@ async function collectDay(date, options) {
   // Kesinleşmiş gün: gün bitmiş, kaynakların veriyi tamamlaması için yeterli süre geçmiş ve Avrupa verisi
   // tahmin/ticaretle birlikte bu çalıştırmada alınmış (ya da dosya zaten kesinleşmiş). Türkiye verisi o
   // anda alınamadıysa gün yine kesinleşir; aksi halde her saat baştan toplanırdı.
-  const alreadyFinal = previous?.meta.final === true && (previous.meta.version || 1) >= DATA_VERSION;
+  // Kesinleşmiş gün yalnızca yeni ya da geç gelen kaynaklarla tamamlanıyorsa (options.patch) kesin kalır.
+  const alreadyFinal = previous?.meta.final === true && ((previous.meta.version || 1) >= DATA_VERSION || options.patch === true);
   const final = settled && (withExtras.has("energy-charts") || alreadyFinal);
 
   const out = {
@@ -384,17 +500,44 @@ function pendingDays(count) {
     const file = dayFile(date);
     if (existsSync(file)) {
       const { meta } = JSON.parse(readFileSync(file));
-      if (meta.final && (meta.version || 1) >= DATA_VERSION) continue;
+      if (meta.final && ((meta.version || 1) >= DATA_VERSION || upgradeOf(meta))) continue;
     }
     out.push(date);
   }
   return out;
 }
 
+// Önceki sürümde kesinleşmiş gün, baştan toplanmadan yalnızca yeni kaynaklarla tamamlanabiliyorsa o kaynaklar.
+const upgradeOf = (meta) => ((meta.version || 1) === DATA_VERSION - 1 ? UPGRADE_SOURCES[meta.version || 1] : null);
+
+// Kesinleşmiş olup yalnızca bazı kaynaklarla tamamlanacak günler (hızlıdır): önceki sürümden yükseltme ya da
+// ertesi sabah yayımlanan Büyük Britanya talebi. Dönüş: [{ date, sources }]
+function patchDays(count) {
+  const today = turkeyDate(Date.now());
+  const out = [];
+  for (let back = 1; back <= count; back++) {
+    const date = turkeyDate(startOf(today) - back * DAY_MS + DAY_MS / 2);
+    const file = dayFile(date);
+    if (!existsSync(file)) continue;
+    const { meta, zones } = JSON.parse(readFileSync(file));
+    if (!meta.final) continue;
+    if ((meta.version || 1) < DATA_VERSION) {
+      if (upgradeOf(meta)) out.push({ date, sources: upgradeOf(meta) });
+      continue;
+    }
+    const gb = zones.GB;
+    const demandDue = startOf(date) + DAY_MS + LATE_DEMAND_MS <= Date.now();
+    if (gb && demandDue && !gb.demand?.some((v) => v != null)) out.push({ date, sources: ["neso"] });
+  }
+  return out;
+}
+
 const args = process.argv.slice(2);
 const sourceArg = (args.find((a) => a.startsWith("--source=")) || "--source=all").slice(9);
-if (!["all", "energy-charts", "epias"].includes(sourceArg)) {
-  console.error(`Bilinmeyen kaynak: ${sourceArg}`);
+const requestedSources = sourceArg === "all" ? ALL_SOURCES : sourceArg.split(",").map((source) => source.trim());
+const unknownSources = requestedSources.filter((source) => !ALL_SOURCES.includes(source));
+if (unknownSources.length > 0) {
+  console.error(`Bilinmeyen kaynak: ${unknownSources.join(", ")} (seçenekler: all, ${ALL_SOURCES.join(", ")})`);
   process.exit(1);
 }
 const value = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -411,27 +554,34 @@ if (!["on", "off", "auto"].includes(extrasArg)) {
 const options = {
   refresh: args.includes("--refresh"),
   extras: extrasArg,
-  sources: sourceArg === "all" ? ["energy-charts", "epias"] : [sourceArg],
+  sources: requestedSources,
 };
 const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
+// Tamamlama, sayı sınırına bakılmadan önce yapılır: gün başına bir iki hızlı istektir.
+const patches = finalize > 0 ? patchDays(finalize) : [];
 const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);
 const yesterdayOpen = !(existsSync(dayFile(yesterdayDate)) && JSON.parse(readFileSync(dayFile(yesterdayDate))).meta.final);
 const dates = [...explicit, ...pending, ...(live && yesterdayOpen ? [yesterdayDate] : []), ...(today ? [todayDate] : [])];
 if (args.includes("--index")) {
   updateIndex();
-} else if (dates.length === 0) {
+} else if (dates.length === 0 && patches.length === 0) {
   if (finalize > 0) {
     console.log("Kesinleştirilecek gün yok.");
   } else {
-    console.error("Kullanım: npm run collect -- <YYYY-AA-GG ...> | --today | --live | --finalize=N [--max=M] | --index [--source=...] [--extras=on|off|auto] [--refresh]");
+    console.error("Kullanım: npm run collect -- <YYYY-AA-GG ...> | --today | --live | --finalize=N [--max=M] | --index [--source=all|kaynak,kaynak] [--extras=on|off|auto] [--refresh]");
     process.exitCode = 1;
   }
 } else {
   const written = [];
+  for (const { date, sources } of patches) {
+    console.log(`${date} tamamlanıyor (${sources.join(", ")})...`);
+    if (await collectDay(date, { ...options, sources, patch: true })) written.push(date);
+  }
+  const patchExplicit = args.includes("--patch");
   for (const date of dates) {
     console.log(`${date} toplanıyor...`);
-    if (await collectDay(date, options)) written.push(date);
+    if (await collectDay(date, { ...options, patch: patchExplicit && explicit.includes(date) })) written.push(date);
   }
   updateIndex();
   // Açıkça istenen günlerin hiçbiri yazılamadıysa bu bir hatadır (ör. kimlik bilgisi eksik).

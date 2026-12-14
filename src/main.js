@@ -324,6 +324,8 @@ async function init() {
       if (i > 0) footer.append(" · ");
       footer.append(link(source.name, source.url));
       if (source.license) footer.append(", ", link(source.license, source.licenseUrl));
+      // Lisansın istediği kaynak ifadesi (ör. NESO) aynen yazılır.
+      if (source.statement) footer.append(` (${source.statement})`);
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
