@@ -58,9 +58,32 @@ Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniy
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
 | `public/geo/` | Ülke sınırları |
 | `public/data/` | Günlük veri dosyaları |
-| `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts) |
+| `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts ve EPİAŞ) |
+| `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/deploy.yml` | GitHub Pages yayını |
+
+## Türkiye verisi (EPİAŞ)
+
+Türkiye verisi EPİAŞ Şeffaflık Platformu servislerinden gelir ve hesap gerektirir. Kullanıcı adı ve şifre
+koda ya da depoya **yazılmaz**; toplayıcı bunları `EPIAS_USERNAME` ve `EPIAS_PASSWORD` ortam
+değişkenlerinden okur. GitHub'da: *Settings → Secrets and variables → Actions* altında bu iki gizli değer
+tanımlanır, sonra *Actions → Veri topla → Run workflow* ile çalıştırılır.
+
+```bash
+npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki Avrupa verisi korunur
+```
+
+- Üretim: kaynak bazında saatlik gerçek zamanlı üretim; alanlar yedi sınıfa toplanır
+  (eşleme `scripts/lib/epias.mjs` içinde). "Uluslararası" kalemi üretim sayılmaz.
+- Talep: saatlik gerçek zamanlı tüketim (kaynakta yaklaşık iki saat geriden gelir).
+- Rüzgâr tahmini: izlenebilen rüzgâr santrallerinin tahmini ve aynı santrallerin gerçekleşen üretimi
+  (RİTM); Avrupa'daki gün öncesi tahminle aynı tür değildir.
+- Sınır ötesi ticaret: nomine kapasite servisindeki satış miktarı (ithalat) eksi alış miktarı (ihracat).
+  Komşu bazında döküm bu serviste yoktur.
+
+> Türkiye toplayıcısı servis dokümanına göre yazılmış ve örnek kayıtlarla sınanmıştır; gerçek servisle
+> ilk çalıştırmada doğrulanması gerekir.
 
 ## Veri dosyası biçimi
 

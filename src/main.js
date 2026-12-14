@@ -198,9 +198,14 @@ async function init() {
       return a;
     };
     if (day.meta.sample) return void footer.append(`${t.boundaries}. ${t.sampleNote}`);
-    for (const source of day.meta.attribution || []) {
-      footer.append(`${t.dataFrom}: `, link(source.name, source.url), ", ", link(source.license, source.licenseUrl), `; ${t.changes}. `);
-    }
+    const sources = day.meta.attribution || [];
+    if (sources.length > 0) footer.append(`${t.dataFrom}: `);
+    sources.forEach((source, i) => {
+      if (i > 0) footer.append(" · ");
+      footer.append(link(source.name, source.url));
+      if (source.license) footer.append(", ", link(source.license, source.licenseUrl));
+    });
+    if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
     footer.append(`${t.boundaries}.`);
   }
@@ -338,7 +343,9 @@ async function init() {
       const members = withForecast(type);
       return {
         count: members.length,
-        actual: sumOver(members, (z, i) => day.zones[z].generation[type][i]).values,
+        // Kaynak tahminle birlikte aynı santrallerin gerçekleşen üretimini de veriyorsa o kullanılır.
+        actual: sumOver(members, (z, i) => (day.zones[z].forecast[`${type}Actual`] || day.zones[z].generation[type])[i]).values,
+        kinds: new Set(members.map((z) => day.zones[z].forecastType || "day-ahead")),
         forecast: sumOver(members, (z, i) => day.zones[z].forecast[type][i]).values,
       };
     };
@@ -399,29 +406,32 @@ async function init() {
 
     const wind = source("wind");
     const solar = source("solar");
+    // Tahminin türü kaynağa göre değişir: Avrupa'da gün öncesi, Türkiye'de RİTM tahmini.
+    const kinds = new Set([...data.wind.kinds, ...data.solar.kinds]);
+    const forecastWord = kinds.size !== 1 ? t.forecastAny : kinds.has("ritm") ? t.forecastRitm : t.forecast;
     const forecastSeries = [];
     if (data.wind.count > 0) {
       forecastSeries.push(
         { id: "wind", label: `${sourceName(wind)} · ${t.actual}`, color: wind.color, values: data.wind.actual },
-        { id: "windForecast", label: `${sourceName(wind)} · ${t.forecast}`, color: wind.color, dash: true, values: data.wind.forecast },
+        { id: "windForecast", label: `${sourceName(wind)} · ${forecastWord}`, color: wind.color, dash: true, values: data.wind.forecast },
       );
     }
     if (data.solar.count > 0) {
       forecastSeries.push(
         { id: "solar", label: `${sourceName(solar)} · ${t.actual}`, color: solar.color, values: data.solar.actual },
-        { id: "solarForecast", label: `${sourceName(solar)} · ${t.forecast}`, color: solar.color, dash: true, values: data.solar.forecast },
+        { id: "solarForecast", label: `${sourceName(solar)} · ${forecastWord}`, color: solar.color, dash: true, values: data.solar.forecast },
       );
     }
     charts.forecast.update({
       ...common,
-      key: `forecast:${id}:${state.lang}`,
+      key: `forecast:${id}:${state.lang}:${forecastWord}`,
       title: titled(t.chartForecast, Math.max(data.wind.count, data.solar.count)),
       series: forecastSeries,
       legend: [
         ...(data.wind.count > 0 ? [{ label: sourceName(wind), color: wind.color }] : []),
         ...(data.solar.count > 0 ? [{ label: sourceName(solar), color: solar.color }] : []),
         { label: t.actual, color: "#efefef" },
-        { label: t.forecast, color: "#efefef", dash: true },
+        { label: forecastWord, color: "#efefef", dash: true },
       ],
       empty: forecastSeries.length ? null : t.noForecast,
     });
@@ -446,7 +456,7 @@ async function init() {
       .map(([code, values]) => ({ code, value: values[step] }))
       .filter((row) => row.value != null)
       .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-    if (rows.length === 0) return;
+    if (rows.length === 0) return void partnersBox.append(make("p", "partners-title", t.noPartners));
     const largest = Math.max(1, ...rows.map((row) => Math.abs(row.value)));
     partnersBox.append(make("p", "partners-title", `${t.partnersAt} · ${fmt.clock.format(timeOf(step))}`));
     const list = make("ul", "partners-list");

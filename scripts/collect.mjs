@@ -1,8 +1,12 @@
-// Energy-Charts API'sinden (energy-charts.info, Fraunhofer ISE) günlük veriyi çeker:
-// kaynak başına üretim, talep, rüzgâr/güneş için gün öncesi tahmin ve planlanan sınır ötesi ticaret.
-// Veri CC BY 4.0 lisanslıdır; her yanıtın lisans alanı denetlenir, uymayan veri dosyaya yazılmaz.
+// Günlük veriyi iki kaynaktan toplar ve tek bir gün dosyasında birleştirir:
+//  - energy-charts: Avrupa ülkeleri (energy-charts.info, Fraunhofer ISE; CC BY 4.0). Her yanıtın lisans
+//    alanı denetlenir, uymayan veri dosyaya yazılmaz.
+//  - epias: Türkiye (EPİAŞ Şeffaflık Platformu). EPIAS_USERNAME ve EPIAS_PASSWORD ortam değişkenlerini
+//    ister; bunlar tanımlı değilse bu kaynak atlanır.
+// Kaynak başına üretim, talep, rüzgâr/güneş tahmini ve planlanan sınır ötesi ticaret çekilir.
 //
-// Kullanım:  npm run collect -- 2026-12-13 [2026-12-04 ...] [--refresh] [--no-extras]
+// Kullanım:  npm run collect -- 2026-12-13 [2026-12-04 ...] [--source=all|energy-charts|epias] [--refresh] [--no-extras]
+//   --source     yalnızca bir kaynağı günceller; gün dosyasındaki diğer kaynağın verisi korunur
 //   --refresh    önbelleği yok sayar, her şeyi yeniden ister
 //   --no-extras  yalnızca üretim ve talebi çeker (tahmin ve ticaret atlanır; çok daha kısa sürer)
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
@@ -10,6 +14,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
 import { convertPublicPower, convertForecast, convertTrade } from "./lib/energy-charts.mjs";
+import * as epias from "./lib/epias.mjs";
 
 const API = "https://api.energy-charts.info/v2";
 const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
@@ -22,6 +27,19 @@ const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler iç
 //  GB: kaynağın "uk" verisi yalnızca birkaç yüz MW'lık bir bölümü kapsıyor ve talep içermiyor
 //      (Aralık 2026'da denetlendi); ülke toplamı gibi göstermek yanıltıcı olur.
 const NOT_COVERED = new Set(["TR", "GB"]);
+// Hangi ülke hangi kaynaktan gelir: burada sayılmayan her ülke energy-charts'a aittir.
+const OWNED = { epias: ["TR"] };
+const ownerOf = (zone) => (OWNED.epias.includes(zone) ? "epias" : "energy-charts");
+const ATTRIBUTION = {
+  "energy-charts": {
+    id: "energy-charts",
+    name: "Energy-Charts (Fraunhofer ISE)",
+    url: "https://www.energy-charts.info",
+    license: "CC BY 4.0",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+  },
+  epias: { id: "epias", name: "EPİAŞ Şeffaflık Platformu", url: "https://seffaflik.epias.com.tr" },
+};
 
 const root = new URL("../", import.meta.url);
 const sourceIds = SOURCES.map((s) => s.id);
@@ -59,9 +77,7 @@ async function request(endpoint, query) {
   return { error: "hız sınırı aşılamadı" };
 }
 
-async function collectDay(date, { refresh, extras }) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Tarih YYYY-AA-GG biçiminde olmalı: ${date}`);
-  const startMs = Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
+async function collectEnergyCharts(date, startMs, { refresh, extras }) {
   const dayIsOver = startMs + 24 * 3600000 < Date.now();
   const range = `start=${isoMinute(startMs)}&end=${isoMinute(startMs + 24 * 3600000 - 60000)}`;
   const cacheDir = new URL(`.cache/energy-charts/${date}/`, root);
@@ -114,7 +130,7 @@ async function collectDay(date, { refresh, extras }) {
       }
       const { forecast, notes } = convertForecast(responses, startMs, STEPS, STEP_MINUTES);
       for (const note of notes) problems.push(`${zone}: ${note}`);
-      if (forecast) zones[zone].forecast = forecast;
+      if (forecast) Object.assign(zones[zone], { forecast, forecastType: "day-ahead" });
       console.log(`  ${zone}  tahmin ${forecast ? Object.keys(forecast).join("+") : "yok"}`);
     }
   }
@@ -132,8 +148,86 @@ async function collectDay(date, { refresh, extras }) {
     }
   }
   if (extras) await Promise.all([forecasts(), trades()]);
+  return { zones, problems };
+}
 
-  const covered = Object.keys(zones);
+// Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
+async function collectEpias(date, startMs, { extras }) {
+  const username = process.env.EPIAS_USERNAME;
+  const password = process.env.EPIAS_PASSWORD;
+  if (!username || !password) return { skipped: "EPIAS_USERNAME ve EPIAS_PASSWORD ortam değişkenleri tanımlı değil" };
+  const problems = [];
+  let tgt;
+  try {
+    tgt = await epias.login(username, password);
+  } catch (error) {
+    return { zones: {}, problems: [`TR: ${error.message}`] };
+  }
+  const get = async (name) => {
+    try {
+      return await epias.fetchDay(tgt, epias.SERVICES[name], date);
+    } catch (error) {
+      problems.push(`TR ${name}: alınamadı (${error.message})`);
+      return null;
+    }
+  };
+  const generationItems = await get("generation");
+  if (!generationItems) return { zones: {}, problems };
+  const { generation, resolutionMinutes, notes } = epias.convertGeneration(generationItems, sourceIds, startMs, STEPS, STEP_MINUTES);
+  for (const note of notes) problems.push(`TR: ${note}`);
+  if (!generation) return { zones: {}, problems };
+  const zone = { generation, demand: new Array(STEPS).fill(null), resolutionMinutes };
+  const consumption = await get("consumption");
+  if (consumption) zone.demand = epias.convertConsumption(consumption, startMs, STEPS, STEP_MINUTES);
+  if (extras) {
+    const wind = await get("wind");
+    const forecast = wind && epias.convertWind(wind, startMs, STEPS, STEP_MINUTES);
+    if (forecast) Object.assign(zone, { forecast, forecastType: "ritm" });
+    const nominal = await get("nominal");
+    const trade = nominal && epias.convertNominal(nominal, startMs, STEPS, STEP_MINUTES);
+    if (trade) zone.trade = trade;
+  }
+  const filled = (values) => values.filter((v) => v !== null).length;
+  console.log(`  TR  üretim ${resolutionMinutes} dk (${filled(generation[sourceIds[0]])}/${STEPS} adım), talep ${filled(zone.demand)}/${STEPS}, tahmin ${zone.forecast ? "var" : "yok"}, ticaret ${zone.trade ? "var" : "yok"}`);
+  return { zones: { TR: zone }, problems };
+}
+
+// Bir günü toplar. Yalnızca çalıştırılan kaynakların ülkeleri yenilenir; gün dosyasındaki diğerleri korunur.
+async function collectDay(date, options) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Tarih YYYY-AA-GG biçiminde olmalı: ${date}`);
+  const startMs = Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
+  const file = new URL(`public/data/days/${date}.json`, root);
+  const previous = existsSync(file) ? JSON.parse(readFileSync(file)) : null;
+  const zones = { ...(previous?.zones || {}) };
+  const attribution = new Map(
+    (previous?.meta.attribution || []).map((entry) => [entry.id || "energy-charts", { ...entry, id: entry.id || "energy-charts" }]),
+  );
+  const problems = [];
+  let updated = 0;
+  for (const source of options.sources) {
+    const result = source === "epias" ? await collectEpias(date, startMs, options) : await collectEnergyCharts(date, startMs, options);
+    if (result.skipped) {
+      console.log(`  ${source} atlandı: ${result.skipped}`);
+      continue;
+    }
+    problems.push(...result.problems);
+    const covered = Object.keys(result.zones);
+    // Kaynak hiç veri döndürmediyse dosyadaki eski verisi silinmez.
+    if (covered.length === 0) {
+      problems.push(`${source}: hiç ülke verisi alınamadı; dosyadaki önceki veri korundu`);
+      continue;
+    }
+    for (const zone of Object.keys(zones)) if (ownerOf(zone) === source) delete zones[zone];
+    Object.assign(zones, result.zones);
+    attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
+    updated++;
+  }
+  for (const problem of problems) console.log(`  not: ${problem}`);
+  if (updated === 0) {
+    console.log(`${date}: hiçbir kaynak güncellenemedi, dosya değiştirilmedi`);
+    return false;
+  }
+
   const out = {
     meta: {
       sample: false,
@@ -143,26 +237,16 @@ async function collectDay(date, { refresh, extras }) {
       stepMinutes: STEP_MINUTES,
       unit: { generation: "MW", demand: "MW", forecast: "MW", trade: "MW" },
       tradeSign: "pozitif = ithalat, negatif = ihracat",
-      forecastType: "gün öncesi (day-ahead)",
       collectedAt: new Date().toISOString(),
-      attribution: [
-        {
-          name: "Energy-Charts (Fraunhofer ISE)",
-          url: "https://www.energy-charts.info",
-          license: "CC BY 4.0",
-          licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-          zones: covered,
-        },
-      ],
+      attribution: [...attribution.values()],
     },
     sources: sourceIds,
-    zones,
+    zones: Object.fromEntries(Object.entries(zones).sort(([a], [b]) => a.localeCompare(b))),
   };
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
-  writeFileSync(new URL(`public/data/days/${date}.json`, root), JSON.stringify(out));
-  console.log(`${date}: ${covered.length} ülke yazıldı`);
-  for (const problem of problems) console.log(`  not: ${problem}`);
-  return covered.length > 0;
+  writeFileSync(file, JSON.stringify(out));
+  console.log(`${date}: ${Object.keys(zones).length} ülke yazıldı`);
+  return true;
 }
 
 function updateIndex(dates) {
@@ -173,10 +257,19 @@ function updateIndex(dates) {
 }
 
 const args = process.argv.slice(2);
-const options = { refresh: args.includes("--refresh"), extras: !args.includes("--no-extras") };
+const sourceArg = (args.find((a) => a.startsWith("--source=")) || "--source=all").slice(9);
+if (!["all", "energy-charts", "epias"].includes(sourceArg)) {
+  console.error(`Bilinmeyen kaynak: ${sourceArg}`);
+  process.exit(1);
+}
+const options = {
+  refresh: args.includes("--refresh"),
+  extras: !args.includes("--no-extras"),
+  sources: sourceArg === "all" ? ["energy-charts", "epias"] : [sourceArg],
+};
 const dates = args.filter((a) => !a.startsWith("--"));
 if (dates.length === 0) {
-  console.error("Kullanım: npm run collect -- YYYY-AA-GG [YYYY-AA-GG ...] [--refresh] [--no-extras]");
+  console.error("Kullanım: npm run collect -- YYYY-AA-GG [...] [--source=all|energy-charts|epias] [--refresh] [--no-extras]");
   process.exit(1);
 }
 const written = [];
@@ -185,3 +278,5 @@ for (const date of dates) {
   if (await collectDay(date, options)) written.push(date);
 }
 if (written.length > 0) updateIndex(written);
+// Yalnızca bir kaynak istendiyse ve hiçbir gün yazılamadıysa bu bir hatadır (ör. kimlik bilgisi eksik).
+if (written.length === 0) process.exitCode = 1;

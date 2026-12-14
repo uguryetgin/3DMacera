@@ -1,0 +1,70 @@
+# Bir günün verisini toplar ve gün dosyasını depoya kaydeder. Actions sekmesinden elle çalıştırılır.
+# Türkiye (EPİAŞ) için depo ayarlarında iki gizli değer tanımlı olmalıdır:
+#   Settings → Secrets and variables → Actions → EPIAS_USERNAME ve EPIAS_PASSWORD
+name: Veri topla
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Gün (YYYY-AA-GG, Türkiye saatiyle). Boş bırakılırsa dün.'
+        required: false
+        type: string
+      source:
+        description: 'Kaynak'
+        required: true
+        default: 'epias'
+        type: choice
+        options: ['epias', 'energy-charts', 'all']
+      extras:
+        description: 'Tahmin ve ticaret de çekilsin (Energy-Charts için yaklaşık 45 dakika sürer)'
+        required: true
+        default: true
+        type: boolean
+
+# Gün dosyasını depoya yazabilmek için
+permissions:
+  contents: write
+
+# Aynı anda tek toplama; ikincisi sırada bekler
+concurrency:
+  group: 'collect'
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: lts/*
+      # Toplayıcının dış paket bağımlılığı yoktur; npm kurulumu gerekmez.
+      - name: Topla
+        env:
+          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
+          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_EXTRAS: ${{ inputs.extras }}
+        run: |
+          DATE="${INPUT_DATE:-$(TZ=Europe/Istanbul date -d yesterday +%F)}"
+          echo "DATE=$DATE" >> "$GITHUB_ENV"
+          if [ "$INPUT_EXTRAS" = "true" ]; then EXTRAS=""; else EXTRAS="--no-extras"; fi
+          node scripts/collect.mjs "$DATE" "--source=$INPUT_SOURCE" $EXTRAS
+      - name: Kaydet
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data
+          if git diff --cached --quiet; then
+            echo "Değişiklik yok."
+          else
+            git commit -m "Veri: $DATE ($INPUT_SOURCE)"
+            git push
+          fi
+        env:
+          INPUT_SOURCE: ${{ inputs.source }}
