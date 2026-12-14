@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>Elektrik Haritası</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1 id="title"></h1>
+      <span class="badge" id="sample-badge" hidden></span>
+      <span class="when" id="when"></span>
+      <span class="spacer"></span>
+      <div class="segmented" role="group">
+        <button type="button" id="view-map" aria-pressed="true"></button>
+        <button type="button" id="view-table" aria-pressed="false"></button>
+      </div>
+      <button type="button" class="ghost" id="lang"></button>
+    </header>
+
+    <main class="layout">
+      <section class="card map-card">
+        <div class="map-wrap" id="map-wrap">
+          <svg id="map" role="group"></svg>
+          <div class="tooltip" id="tooltip" role="status" hidden></div>
+        </div>
+        <div class="table-wrap" id="table-wrap" hidden>
+          <table id="table"></table>
+        </div>
+        <div class="legend" id="legend"></div>
+      </section>
+
+      <aside class="card panel" aria-live="polite">
+        <h2 id="mix-title"></h2>
+        <p class="scope" id="mix-scope"></p>
+        <p class="stat"><span id="mix-total"></span> <span class="unit">GW</span></p>
+        <div class="segbar" id="mix-bar" role="img"></div>
+        <ul class="mix-list" id="mix-list"></ul>
+        <p class="hint" id="hint"></p>
+      </aside>
+    </main>
+
+    <footer class="footer" id="footer"></footer>
+    <p class="error" id="error" role="alert" hidden></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
