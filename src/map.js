@@ -56,7 +56,7 @@ export function createMap(svg, geo, sources, handlers) {
       const bounds = path.bounds(feature);
       const clip = node("clipPath", { id: `clip-${id}` }, defs);
       node("path", { d }, clip);
-      node("path", { class: "zone-base", d }, bandLayer);
+      const base = node("path", { class: "zone-base", d }, bandLayer);
       const bandGroup = node("g", { "clip-path": `url(#clip-${id})` }, bandLayer);
       node("path", { class: "zone-gap", d }, outlineLayer);
 
@@ -84,7 +84,7 @@ export function createMap(svg, geo, sources, handlers) {
           anchor: profile ? profile.anchor : path.centroid(feature),
         };
       }
-      zones.push({ id, d, bounds, profile, bandGroup, hit, label });
+      zones.push({ id, d, bounds, profile, base, bandGroup, hit, label });
     }
     if (lastView) render(lastView);
   }
@@ -96,6 +96,9 @@ export function createMap(svg, geo, sources, handlers) {
     for (const zone of zones) {
       const [[x0, y0], [x1, y1]] = zone.bounds;
       const mix = view.mixOf(zone.id);
+      // Verisi olmayan ülke bantsız ve soluk çizilir; sıfır üretim gibi gösterilmez.
+      zone.base.classList.toggle("is-missing", Boolean(mix.missing));
+      zone.label?.group.classList.toggle("is-missing", Boolean(mix.missing));
       const shares = mix.values.map((v) => (mix.total > 0 ? v / mix.total : 0));
       const cuts = bandCuts(zone.profile, shares, y1 - y0);
       const visible = shares.map((s, i) => (s > 0 ? i : -1)).filter((i) => i >= 0);

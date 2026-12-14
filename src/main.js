@@ -36,13 +36,23 @@ async function loadJson(path) {
   return response.json();
 }
 
+// Açılacak gün: adres çubuğunda ?day=YYYY-AA-GG varsa o gün (?day=sample örnek veri),
+// yoksa dizindeki en yeni gün. Hiç gerçek gün dosyası yoksa örnek veri açılır.
+async function loadDay() {
+  const wanted = new URLSearchParams(location.search).get("day");
+  let index = null;
+  if (wanted !== "sample") index = await loadJson("data/index.json").catch(() => null);
+  const date = index && (index.days.includes(wanted) ? wanted : index.latest);
+  return loadJson(date ? `data/days/${date}.json` : "data/sample-day.json");
+}
+
 async function init() {
-  const [geo, day] = await Promise.all([loadJson("geo/countries.json"), loadJson("data/sample-day.json")]);
-  const zoneIds = geo.zones.features.map((f) => f.properties.id).filter((id) => day.zones[id]);
+  const [geo, day] = await Promise.all([loadJson("geo/countries.json"), loadDay()]);
+  const zoneIds = geo.zones.features.map((f) => f.properties.id);
   // Dosya bir günü kapsar; adımlar başlangıç anından itibaren sayılır ve dönemin başını gösterir.
   const startMs = Date.parse(day.meta.start);
   const stepMs = day.meta.stepMinutes * 60000;
-  const stepCount = day.zones[zoneIds[0]].demand.length;
+  const stepCount = Math.round((24 * 60) / day.meta.stepMinutes);
   const timeOf = (step) => startMs + step * stepMs;
   const noonStep = Math.min(stepCount - 1, Math.round((12 * 60) / day.meta.stepMinutes));
   const store = createStore({
@@ -63,6 +73,7 @@ async function init() {
       clock: new Intl.DateTimeFormat(lang, {
         hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: day.meta.timezone,
       }),
+      stamp: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: day.meta.timezone }),
     };
   }
 
@@ -70,9 +81,10 @@ async function init() {
   function mixOf(id, step) {
     const key = `${id}:${step}`;
     if (!mixCache.has(key)) {
-      const ids = id ? [id] : zoneIds;
-      const values = SOURCES.map((s) => ids.reduce((sum, z) => sum + (day.zones[z].generation[s.id][step] || 0), 0));
-      mixCache.set(key, { values, total: values.reduce((a, b) => a + b, 0) });
+      // Değeri olmayan ülke ya da adım sıfır sayılmaz; "missing" olarak işaretlenir.
+      const ids = (id ? [id] : zoneIds).filter((z) => day.zones[z]?.generation[SOURCES[0].id][step] != null);
+      const values = SOURCES.map((s) => ids.reduce((sum, z) => sum + day.zones[z].generation[s.id][step], 0));
+      mixCache.set(key, { values, total: values.reduce((a, b) => a + b, 0), count: ids.length, missing: ids.length === 0 });
     }
     return mixCache.get(key);
   }
@@ -108,6 +120,10 @@ async function init() {
   function renderTooltip(state) {
     if (!state.hover) return;
     const mix = mixOf(state.hover, state.step);
+    if (mix.missing) {
+      tooltip.replaceChildren(make("p", "tip-title", nameOf(state.hover)), make("p", "tip-total", fmt.t.noData));
+      return;
+    }
     tooltip.replaceChildren(
       make("p", "tip-title", nameOf(state.hover)),
       make("p", "tip-total", `${fmt.gw.format(mix.total / 1000)} GW`),
@@ -144,7 +160,7 @@ async function init() {
     $("map").setAttribute("aria-label", t.mapLabel);
     $("mix-title").textContent = t.mix;
     $("hint").textContent = t.hint;
-    $("footer").textContent = t.footer;
+    renderFooter();
     $("map-wrap").hidden = state.view !== "map";
     $("table-wrap").hidden = state.view !== "table";
 
@@ -160,6 +176,31 @@ async function init() {
     const line = make("span", "legend-item");
     line.append(make("span", "line-key"), make("span", "", t.terminator));
     legend.append(night, line);
+    if (zoneIds.some((id) => mixOf(id, state.step).missing)) {
+      const missing = make("span", "legend-item");
+      missing.append(make("span", "swatch swatch-missing"), make("span", "", t.noData));
+      legend.append(missing);
+    }
+  }
+
+  // Alt bilgi: veri kaynağı ve lisansı (CC BY atıf koşulu), alınma zamanı, sınır verisi.
+  function renderFooter() {
+    const { t } = fmt;
+    const footer = $("footer");
+    footer.replaceChildren();
+    const link = (text, href) => {
+      const a = make("a", "", text);
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      return a;
+    };
+    if (day.meta.sample) return void footer.append(`${t.boundaries}. ${t.sampleNote}`);
+    for (const source of day.meta.attribution || []) {
+      footer.append(`${t.dataFrom}: `, link(source.name, source.url), ", ", link(source.license, source.licenseUrl), `; ${t.changes}. `);
+    }
+    if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
+    footer.append(`${t.boundaries}.`);
   }
 
   function renderTime(state) {
@@ -180,8 +221,14 @@ async function init() {
       selected: state.selected,
       night: nightPolygon(timeOf(state.step)),
       mixOf: (id) => mixOf(id, state.step),
-      labelOf: (id) => fmt.gw.format(mixOf(id, state.step).total / 1000),
-      ariaOf: (id) => `${nameOf(id)}: ${fmt.gw.format(mixOf(id, state.step).total / 1000)} GW`,
+      labelOf: (id) => {
+        const mix = mixOf(id, state.step);
+        return mix.missing ? fmt.t.noData : fmt.gw.format(mix.total / 1000);
+      },
+      ariaOf: (id) => {
+        const mix = mixOf(id, state.step);
+        return `${nameOf(id)}: ${mix.missing ? fmt.t.noData : `${fmt.gw.format(mix.total / 1000)} GW`}`;
+      },
     });
   }
 
@@ -189,8 +236,8 @@ async function init() {
   function renderPanel(state) {
     const id = state.selected || state.hover;
     const mix = mixOf(id, state.step);
-    $("mix-scope").textContent = id ? nameOf(id) : `${fmt.t.total} · ${fmt.t.allZones(zoneIds.length)}`;
-    $("mix-total").textContent = fmt.gw.format(mix.total / 1000);
+    $("mix-scope").textContent = id ? nameOf(id) : `${fmt.t.total} · ${fmt.t.allZones(mix.count)}`;
+    $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000);
 
     const bar = $("mix-bar");
     const list = $("mix-list");
@@ -212,10 +259,11 @@ async function init() {
         bar.append(block);
       }
       const row = make("li", value > 0 ? "" : "is-zero");
-      row.append(swatch(source.color), make("span", "mix-name", sourceName(source)), make("span", "mix-value", `${fmt.mw.format(value)} MW`));
+      const shown = mix.missing ? "—" : `${fmt.mw.format(value)} MW`;
+      row.append(swatch(source.color), make("span", "mix-name", sourceName(source)), make("span", "mix-value", shown));
       list.append(row);
     });
-    bar.setAttribute("aria-label", summary.join("; "));
+    bar.setAttribute("aria-label", mix.missing ? fmt.t.noData : summary.join("; "));
     // Pay yazısı yalnızca bloğa rahatça sığıyorsa kalır; sığmayan değer listede ve tabloda durur.
     for (const block of bar.children) {
       const text = block.firstElementChild;
@@ -238,11 +286,12 @@ async function init() {
     const tbody = make("tbody");
     const rows = zoneIds
       .map((id) => ({ id, mix: mixOf(id, state.step) }))
-      .sort((a, b) => b.mix.total - a.mix.total);
+      .sort((a, b) => a.mix.missing - b.mix.missing || b.mix.total - a.mix.total);
     for (const { id, mix } of rows) {
-      const tr = make("tr");
-      tr.append(make("th", "", nameOf(id)), make("td", "num", fmt.mw.format(mix.total)));
-      for (const value of mix.values) tr.append(make("td", "num", fmt.mw.format(value)));
+      const tr = make("tr", mix.missing ? "is-missing" : "");
+      const cell = (value) => make("td", "num", mix.missing ? "—" : fmt.mw.format(value));
+      tr.append(make("th", "", nameOf(id)), cell(mix.total));
+      for (const value of mix.values) tr.append(cell(value));
       tbody.append(tr);
     }
     table.replaceChildren(thead, tbody);

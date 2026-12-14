@@ -131,6 +131,9 @@ button:focus-visible,
 .zone-base {
   fill: var(--surface);
 }
+.zone-base.is-missing {
+  fill: #3a3a3a;
+}
 .zone-gap {
   fill: none;
   stroke: var(--surface);
@@ -166,6 +169,11 @@ button:focus-visible,
   fill: var(--ink);
   font-size: 13px;
   font-weight: 600;
+}
+.label.is-missing text {
+  fill: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 /* Gece tarafı ve gün doğumu/batımı çizgisi */
@@ -241,6 +249,9 @@ button:focus-visible,
 }
 .ticks .last {
   transform: translateX(-100%);
+}
+.swatch-missing {
+  background: #3a3a3a;
 }
 .swatch-night {
   background: #000;
@@ -432,6 +443,12 @@ tbody th {
   padding: 10px 16px 14px;
   color: var(--ink-2);
   font-size: 12px;
+}
+.footer a {
+  color: var(--ink);
+}
+tr.is-missing {
+  color: var(--ink-2);
 }
 .error {
   margin: 16px;

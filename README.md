@@ -4,8 +4,9 @@ Avrupa ülkelerinin ve Türkiye'nin elektrik üretim karışımını harita üze
 tamamen durağan (sunucusuz) bir web sayfası. Her ülke, üretim kaynaklarının payına göre
 yatay renk bantlarıyla boyanır.
 
-> **Durum: 2. adım.** Sayfadaki değerler **örnek olarak üretilmiştir, gerçek ölçüm değildir.**
-> Gerçek veri bağlantısı sonraki adımlarda eklenecektir.
+> **Durum: 3. adım.** Avrupa ülkeleri için gerçek veri gösterilir (elle toplanan günler).
+> Türkiye verisi ve otomatik güncelleme sonraki adımlarda eklenecektir; o zamana kadar Türkiye
+> haritada "Veri yok" olarak görünür.
 
 ## Neler var
 
@@ -14,6 +15,7 @@ yatay renk bantlarıyla boyanır.
 - Sağ panelde seçili ülkenin ya da tüm ülkelerin üretim karışımı.
 - Zaman kaydırıcı ve oynatma: gün boyunca 15 dakikalık adımlarla ilerler (Türkiye saati).
 - Gece/gündüz: gün doğumu / batımı çizgisi ve gece tarafının karartılması, seçili ana göre hesaplanır.
+- Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
 - Tablo görünümü: haritadaki her değer tablo olarak da okunabilir.
 - Türkçe / İngilizce arayüz.
 
@@ -26,12 +28,17 @@ npm run build    # dist/ klasörüne derler
 npm run preview  # derlenmiş siteyi yerelde açar
 ```
 
-Veri dosyalarını yeniden üretmek için:
+Veri dosyalarını üretmek için:
 
 ```bash
-npm run geo      # public/geo/countries.json (ülke sınırları)
-npm run sample   # public/data/sample-day.json (örnek gün)
+npm run collect -- 2026-12-13   # gerçek gün: public/data/days/<tarih>.json
+npm run geo                     # public/geo/countries.json (ülke sınırları)
+npm run sample                  # public/data/sample-day.json (örnek gün)
 ```
+
+Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniye bekler; bir gün yaklaşık
+15 dakika sürer. Sayfa en yeni günü açar; adrese `?day=2026-12-04` eklenerek başka bir gün,
+`?day=sample` ile örnek veri açılabilir.
 
 ## Dosya yapısı
 
@@ -46,16 +53,20 @@ npm run sample   # public/data/sample-day.json (örnek gün)
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
 | `public/geo/` | Ülke sınırları |
 | `public/data/` | Günlük veri dosyaları |
+| `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts) |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/deploy.yml` | GitHub Pages yayını |
 
 ## Veri dosyası biçimi
 
-`public/data/` altındaki her dosya Türkiye saatiyle bir günü kapsar:
+`public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
+hangi günlerin bulunduğunu listeler:
 
 - `meta.start`: günün başladığı an (UTC), `meta.stepMinutes`: adım uzunluğu, `meta.timezone`: gösterim saat dilimi.
 - `zones.<ülke>.generation.<kaynak>`: adım başına MW değerleri; her değer, döneminin **başlangıcını** gösterir.
-- `zones.<ülke>.demand` (MW) ve `zones.<ülke>.price` aynı uzunlukta dizilerdir.
+- `zones.<ülke>.demand` (MW) aynı uzunlukta bir dizidir.
+- Değeri olmayan adım `null` yazılır; dosyada hiç bulunmayan ülkenin verisi yoktur.
+- Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
 
 ## Güvenlik ve gizlilik
 
@@ -65,6 +76,12 @@ npm run sample   # public/data/sample-day.json (örnek gün)
 
 ## Veri ve lisanslar
 
+- Avrupa üretim ve talep verisi: [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Toplayıcı her yanıtın lisans alanını denetler;
+  CC BY 4.0 olmayan veri dosyaya yazılmaz. **Değişiklik:** kaynağın üretim kalemleri yedi sınıfa toplanmıştır
+  (eşleme `scripts/lib/energy-charts.mjs` içinde). "Kömür" sınıfı linyit, taş kömürü ve kömürden türetilen gazı;
+  "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini içerir. Pompaj tüketimi ve sınır ticareti
+  üretim sayılmaz.
 - Ülke sınırları: [Natural Earth](https://www.naturalearthdata.com/) (kamu malı), `world-atlas` paketi üzerinden.
 - Renkler, koyu zeminde komşu bantlar için renk körlüğü denetiminden geçirilmiştir. Yedi rengin tümü
   her çift için ayırt edilebilir olamayacağından, bant sırası sabittir ve her değer ayrıca ipucunda,
