@@ -22,7 +22,7 @@ function htmlNode(tag, className, text, parent) {
 }
 
 // Eksen için "temiz" adım: 1, 2, 2.5 ya da 5'in onluk katları.
-function niceStep(span, count) {
+export function niceStep(span, count) {
   const raw = span / count;
   const power = 10 ** Math.floor(Math.log10(raw));
   return [1, 2, 2.5, 5, 10].map((m) => m * power).find((step) => step >= raw);
@@ -111,8 +111,9 @@ export function createChart(container, { onScrub }) {
     const step = niceStep(max - min, 3);
     const top = Math.ceil(max / step) * step;
     const bottom = Math.floor(min / step) * step;
-    const useGW = Math.max(Math.abs(top), Math.abs(bottom)) >= 10000;
-    unit.textContent = useGW ? "GW" : "MW";
+    // Güç grafiklerinde büyük değerler GW olarak yazılır; başka birim verilmişse (ör. fiyat) aynen kullanılır.
+    const useGW = !model.unit && Math.max(Math.abs(top), Math.abs(bottom)) >= 10000;
+    unit.textContent = model.unit || (useGW ? "GW" : "MW");
 
     // Yatay eksen günün tamamını kapsar: n adım, her değer kendi döneminin başında durur.
     const x = (i) => MARGIN.left + (i / n) * plotW;

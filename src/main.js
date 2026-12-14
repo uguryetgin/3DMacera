@@ -2,7 +2,7 @@ import "./style.css";
 import { SOURCES, TEXT } from "./config.js";
 import { createStore } from "./state.js";
 import { createMap } from "./map.js";
-import { createChart } from "./chart.js";
+import { createChart, niceStep } from "./chart.js";
 import { nightPolygon } from "./sun.js";
 
 const $ = (id) => document.getElementById(id);
@@ -90,8 +90,22 @@ async function init() {
     hover: null,
     selected: zoneIds.includes(saved?.selected) ? saved.selected : null,
     view: saved?.view === "table" ? "table" : "map",
+    mode: saved?.mode === "price" ? "price" : "generation", // haritada üretim karışımı ya da gün öncesi fiyat
     playing: false,
   });
+
+  // --- Gün öncesi fiyat (EUR/MWh) ---
+  const priceOf = (id, step) => day.zones[id]?.price?.eur?.[step] ?? null;
+  // Renk sınıfları günün tüm fiyatlarına göre bir kez belirlenir; oynatma sırasında ölçek değişmez.
+  // Tek renk, altı sınıf: koyu zeminde düşük fiyat koyu, yüksek fiyat açık mavidir.
+  const PRICE_RAMP = ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7"];
+  const allPrices = zoneIds.flatMap((id) => (day.zones[id]?.price?.eur || []).filter((v) => v != null));
+  const priceMin = allPrices.length ? Math.min(...allPrices) : 0;
+  // Sınıf genişliği: günün fiyat aralığını altı sınıfa sığdıran en küçük "yuvarlak" değer.
+  const priceSpan = allPrices.length ? Math.max(1, Math.max(...allPrices) - priceMin) : 1;
+  const priceStep = [5, 10, 20, 25, 50, 75, 100, 150, 200, 250, 500].find((step) => step * PRICE_RAMP.length >= priceSpan + (priceMin % step)) || niceStep(priceSpan, PRICE_RAMP.length);
+  const priceBase = Math.floor(priceMin / priceStep) * priceStep;
+  const priceClass = (value) => Math.max(0, Math.min(PRICE_RAMP.length - 1, Math.floor((value - priceBase) / priceStep)));
 
   // Biçimlendiriciler dile bağlıdır (Türkçede ondalık virgül, yüzde işareti başta).
   let fmt = null;
@@ -104,6 +118,7 @@ async function init() {
       pct: new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 }),
       region: new Intl.DisplayNames([lang], { type: "region" }),
       date: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: day.meta.timezone }),
+      price: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
       clock: new Intl.DateTimeFormat(lang, {
         hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: day.meta.timezone,
       }),
@@ -127,7 +142,7 @@ async function init() {
   const sourceName = (source) => source[fmt.lang];
 
   const tooltip = $("tooltip");
-  const map = createMap($("map"), geo, SOURCES, {
+  const map = createMap($("map"), geo, {
     onHover(id, x, y) {
       store.set({ hover: id });
       if (!id) return void (tooltip.hidden = true);
@@ -154,6 +169,7 @@ async function init() {
   // İpucu: önce değer (vurgulu), sonra kaynak adı. Tüm kaynaklar tek kutuda.
   function renderTooltip(state) {
     if (!state.hover) return;
+    if (state.mode === "price") return void renderPriceTooltip(state);
     const mix = mixOf(state.hover, state.step);
     if (mix.missing) {
       tooltip.replaceChildren(make("p", "tip-title", nameOf(state.hover)), make("p", "tip-total", fmt.t.noData));
@@ -177,6 +193,26 @@ async function init() {
     });
   }
 
+  // Fiyat kipinde ipucu: ülke fiyatı, Türkiye için TL karşılığı, çok bölgeli ülkelerde bölge fiyatları.
+  function renderPriceTooltip(state) {
+    const { t } = fmt;
+    const price = day.zones[state.hover]?.price;
+    const value = priceOf(state.hover, state.step);
+    tooltip.replaceChildren(make("p", "tip-title", nameOf(state.hover)));
+    if (value == null) return void tooltip.append(make("p", "tip-total", t.noData));
+    const line = (amount, unit, label) => {
+      const row = make("p", "tip-row");
+      row.append(make("span", "tip-value", `${fmt.price.format(amount)} ${unit}`), make("span", "tip-name", label));
+      tooltip.append(row);
+    };
+    line(value, "EUR/MWh", t.priceWord);
+    if (price.try?.[state.step] != null) line(price.try[state.step], "TL/MWh", t.priceWord);
+    for (const [zone, values] of Object.entries(price.zones || {})) {
+      if (values[state.step] != null) line(values[state.step], "EUR/MWh", zone);
+    }
+    if (price.complete === false) tooltip.append(make("p", "tip-note", t.pricePartial));
+  }
+
   function renderChrome(state) {
     const { t } = fmt;
     document.documentElement.lang = state.lang;
@@ -187,6 +223,10 @@ async function init() {
     $("sample-badge").textContent = day.meta.sample ? t.sample : `${t.live} ${fmt.clock.format(Date.parse(day.meta.collectedAt))}`;
     $("time-zone").textContent = t.timeZone;
     $("time").setAttribute("aria-label", t.timeLabel);
+    $("mode-generation").textContent = t.modeGeneration;
+    $("mode-price").textContent = t.modePrice;
+    $("mode-generation").setAttribute("aria-pressed", String(state.mode === "generation"));
+    $("mode-price").setAttribute("aria-pressed", String(state.mode === "price"));
     $("view-map").textContent = t.map;
     $("view-table").textContent = t.table;
     $("view-map").setAttribute("aria-pressed", String(state.view === "map"));
@@ -201,18 +241,34 @@ async function init() {
     $("table-wrap").hidden = state.view !== "table";
 
     const legend = $("legend");
-    legend.replaceChildren(make("span", "legend-title", t.legend));
-    for (const source of SOURCES) {
-      const item = make("span", "legend-item");
-      item.append(swatch(source.color), make("span", "", sourceName(source)));
-      legend.append(item);
+    if (state.mode === "price") {
+      // Ölçek açıklaması: her renk sınıfının fiyat aralığı
+      legend.replaceChildren(make("span", "legend-title", t.priceLegend));
+      PRICE_RAMP.forEach((color, i) => {
+        const from = priceBase + i * priceStep;
+        const item = make("span", "legend-item");
+        const last = i === PRICE_RAMP.length - 1;
+        item.append(swatch(color), make("span", "", last ? `≥ ${fmt.mw.format(from)}` : `${fmt.mw.format(from)} – ${fmt.mw.format(from + priceStep)}`));
+        legend.append(item);
+      });
+    } else {
+      legend.replaceChildren(make("span", "legend-title", t.legend));
+      for (const source of SOURCES) {
+        const item = make("span", "legend-item");
+        item.append(swatch(source.color), make("span", "", sourceName(source)));
+        legend.append(item);
+      }
     }
     const night = make("span", "legend-item");
     night.append(make("span", "swatch swatch-night"), make("span", "", t.night));
     const line = make("span", "legend-item");
     line.append(make("span", "line-key"), make("span", "", t.terminator));
     legend.append(night, line);
-    if (zoneIds.some((id) => mixOf(id, state.step).missing)) {
+    if (state.mode === "price" && zoneIds.some((id) => day.zones[id]?.price?.complete === false)) {
+      legend.append(make("span", "legend-item", `* ${t.priceStar}`));
+    }
+    const lacks = (id) => (state.mode === "price" ? priceOf(id, state.step) == null : mixOf(id, state.step).missing);
+    if (zoneIds.some(lacks)) {
       const missing = make("span", "legend-item");
       missing.append(make("span", "swatch swatch-missing"), make("span", "", t.noData));
       legend.append(missing);
@@ -257,19 +313,35 @@ async function init() {
   }
 
   function renderMap(state) {
+    const priceMode = state.mode === "price";
+    // Harita aynı çizimi kullanır: üretimde kaynak bantları, fiyatta tek renkli sınıf.
+    const bandsOf = (id) => {
+      if (priceMode) {
+        const value = priceOf(id, state.step);
+        return value == null ? null : [{ color: PRICE_RAMP[priceClass(value)], share: 1 }];
+      }
+      const mix = mixOf(id, state.step);
+      return mix.missing ? null : SOURCES.map((s, i) => ({ color: s.color, share: mix.total > 0 ? mix.values[i] / mix.total : 0 }));
+    };
+    const shown = (id) => {
+      if (priceMode) {
+        const value = priceOf(id, state.step);
+        // Yıldız: fiyat ülkenin yalnızca bazı teklif bölgelerine ait (diğerleri yayımlanamıyor).
+        if (value == null) return null;
+        const star = day.zones[id].price.complete === false ? "*" : "";
+        return { label: fmt.mw.format(value) + star, full: `${fmt.price.format(value)} EUR/MWh${star ? ` (${fmt.t.pricePartial})` : ""}` };
+      }
+      const mix = mixOf(id, state.step);
+      const text = fmt.gw.format(mix.total / 1000);
+      return mix.missing ? null : { label: text, full: `${text} GW` };
+    };
     map.render({
       hover: state.hover,
       selected: state.selected,
       night: nightPolygon(timeOf(state.step)),
-      mixOf: (id) => mixOf(id, state.step),
-      labelOf: (id) => {
-        const mix = mixOf(id, state.step);
-        return mix.missing ? fmt.t.noData : fmt.gw.format(mix.total / 1000);
-      },
-      ariaOf: (id) => {
-        const mix = mixOf(id, state.step);
-        return `${nameOf(id)}: ${mix.missing ? fmt.t.noData : `${fmt.gw.format(mix.total / 1000)} GW`}`;
-      },
+      bandsOf,
+      labelOf: (id) => shown(id)?.label ?? fmt.t.noData,
+      ariaOf: (id) => `${nameOf(id)}: ${shown(id)?.full ?? fmt.t.noData}`,
     });
   }
 
@@ -313,7 +385,38 @@ async function init() {
   }
 
   // Tablo görünümü: haritadaki her değere fare gerekmeden ulaşılır.
+  // Fiyat kipinde tablo: ülke fiyatı, varsa TL karşılığı ve bölge fiyatları.
+  function renderPriceTable(state) {
+    const { t } = fmt;
+    const head = make("tr");
+    head.append(make("th", "", t.country), make("th", "num", "EUR/MWh"), make("th", "num", "TL/MWh"), make("th", "", t.priceZones));
+    const thead = make("thead");
+    thead.append(head);
+    const tbody = make("tbody");
+    const rows = zoneIds
+      .map((id) => ({ id, value: priceOf(id, state.step) }))
+      .sort((a, b) => (a.value == null) - (b.value == null) || b.value - a.value);
+    for (const { id, value } of rows) {
+      const price = day.zones[id]?.price;
+      const tr = make("tr", value == null ? "is-missing" : "");
+      const lira = price?.try?.[state.step];
+      const zones = Object.entries(price?.zones || {})
+        .filter(([, values]) => values[state.step] != null)
+        .map(([zone, values]) => `${zone} ${fmt.price.format(values[state.step])}`)
+        .join(" · ");
+      tr.append(
+        make("th", "", nameOf(id)),
+        make("td", "num", value == null ? "—" : fmt.price.format(value)),
+        make("td", "num", lira == null ? "" : fmt.price.format(lira)),
+        make("td", "", zones),
+      );
+      tbody.append(tr);
+    }
+    $("table").replaceChildren(thead, tbody);
+  }
+
   function renderTable(state) {
+    if (state.mode === "price") return void renderPriceTable(state);
     const table = $("table");
     const head = make("tr");
     head.append(make("th", "", fmt.t.country), make("th", "num", `${fmt.t.total} (MW)`));
@@ -343,6 +446,7 @@ async function init() {
   const charts = {
     generation: createChart($("charts"), { onScrub }),
     demand: createChart($("charts"), { onScrub }),
+    price: createChart($("charts"), { onScrub }),
     forecast: createChart($("charts"), { onScrub }),
     trade: createChart($("charts"), { onScrub }),
   };
@@ -446,6 +550,25 @@ async function init() {
       series: demandSeries,
       legend: demandSeries,
       empty: hasAny(data.demand) ? null : t.noData,
+    });
+
+    // Fiyat: seçili ülkenin fiyatı; ülke seçili değilken fiyatı olan ülkelerin ortancası.
+    const priced = zoneIds.filter((z) => day.zones[z]?.price);
+    const medianAt = (i) => {
+      const here = priced.map((z) => priceOf(z, i)).filter((v) => v != null).sort((a, b) => a - b);
+      if (here.length < Math.max(1, priced.length / 2)) return null;
+      const mid = here.length >> 1;
+      return here.length % 2 ? here[mid] : Math.round(((here[mid - 1] + here[mid]) / 2) * 100) / 100;
+    };
+    const priceValues = id ? stepList.map((i) => priceOf(id, i)) : stepList.map(medianAt);
+    charts.price.update({
+      ...common,
+      key: `price:${id}:${state.lang}`,
+      title: id ? t.chartPrice : `${t.medianPrice} · ${t.allZones(priced.length)}`,
+      unit: "EUR/MWh",
+      format: (v) => `${fmt.price.format(v)} EUR/MWh`,
+      series: [{ id: "price", label: id ? t.priceWord : t.medianPrice, color: "#efefef", values: priceValues }],
+      empty: hasAny(priceValues) ? null : t.noPrice,
     });
 
     const wind = source("wind");
@@ -564,7 +687,7 @@ async function init() {
       if (!fresh || fresh.updatedAt === index.updatedAt || state.playing) return;
       try {
         // Kullanıcı saati kendisi değiştirmediyse yenilenen sayfa yeni "son veri" anında açılır.
-        const view = { date: loaded.date, step: state.step === initialStep ? null : state.step, selected: state.selected, view: state.view };
+        const view = { date: loaded.date, step: state.step === initialStep ? null : state.step, selected: state.selected, view: state.view, mode: state.mode };
         sessionStorage.setItem("restore", JSON.stringify(view));
       } catch {
         // depolama kapalıysa görünüm sıfırlanır, veri yine yenilenir
@@ -596,6 +719,8 @@ async function init() {
     }
     store.set({ lang });
   });
+  $("mode-generation").addEventListener("click", () => store.set({ mode: "generation" }));
+  $("mode-price").addEventListener("click", () => store.set({ mode: "price" }));
   $("view-map").addEventListener("click", () => store.set({ view: "map" }));
   $("view-table").addEventListener("click", () => store.set({ view: "table", hover: null }));
 

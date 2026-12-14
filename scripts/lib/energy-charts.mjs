@@ -80,7 +80,8 @@ export function convertPublicPower(response, sourceIds, startMs, steps, stepMinu
 // --- Tahmin ve sınır ötesi ticaret ---
 
 // Bir yanıtın tek serisini hedef ızgaraya yazar; saatlik değer o saatin adımlarına aynen kopyalanır.
-function toGrid(response, seriesId, startMs, steps, stepMinutes, scale = 1) {
+function toGrid(response, seriesId, startMs, steps, stepMinutes, scale = 1, digits = 0) {
+  const factor = 10 ** digits;
   const out = new Array(steps).fill(null);
   const span = response.interval_minutes / stepMinutes;
   const stepMs = stepMinutes * 60000;
@@ -89,7 +90,7 @@ function toGrid(response, seriesId, startMs, steps, stepMinutes, scale = 1) {
     if (typeof value !== "number") continue;
     const first = Math.round((Date.parse(row.timestamp) - startMs) / stepMs);
     for (let step = first; step < first + span; step++) {
-      if (step >= 0 && step < steps) out[step] = Math.round(value * scale);
+      if (step >= 0 && step < steps) out[step] = Math.round(value * scale * factor) / factor;
     }
   }
   return out;
@@ -165,4 +166,33 @@ export function convertTrade(response, startMs, steps, stepMinutes) {
   }
   if (!net) return { trade: null, notes: [...notes, "ticaret: toplam serisi yok"] };
   return { trade: { net, partners }, notes };
+}
+
+// --- Gün öncesi piyasa fiyatı ---
+
+// Ülke -> teklif bölgeleri. Haritada ülke fiyatı, bölgelerinin ortalamasıdır.
+export const BIDDING_ZONES = {
+  AT: ["AT"], BE: ["BE"], BG: ["BG"], CH: ["CH"], CZ: ["CZ"], DE: ["DE-LU"], DK: ["DK1", "DK2"], EE: ["EE"],
+  ES: ["ES"], FI: ["FI"], FR: ["FR"], GR: ["GR"], HR: ["HR"], HU: ["HU"], IE: ["IE(SEM)"],
+  IT: ["IT-North", "IT-Centre-North", "IT-Centre-South", "IT-South", "IT-Calabria", "IT-Sardinia", "IT-Sicily"],
+  LT: ["LT"], LV: ["LV"], NL: ["NL"], NO: ["NO1", "NO2", "NO3", "NO4", "NO5"], PL: ["PL"], PT: ["PT"],
+  RO: ["RO"], SE: ["SE1", "SE2", "SE3", "SE4"], SI: ["SI"], SK: ["SK"],
+};
+
+// Fiyatı yayımlanabilir lisansla (CC BY 4.0, Bundesnetzagentur | SMARD.de) gelen bölgeler. 14 Aralık 2026'da
+// yukarıdaki 40 bölgenin tamamı denetlendi; diğerleri "yalnızca özel ve iç kullanım" koşuluyla geliyordu.
+// Yalnızca bu bölgeler istenir; her yanıtın lisansı yine de denetlenir.
+export const PUBLISHABLE_PRICE_ZONES = new Set([
+  "AT", "BE", "CH", "CZ", "DE-LU", "DK1", "DK2", "FR", "HU", "IT-North", "NL", "NO2", "PL", "SE4", "SI",
+]);
+
+// Fiyat yanıtı yalnızca CC BY 4.0 lisanslıysa kullanılır. Kaynak, birçok bölgenin fiyatını "yalnızca özel
+// ve iç kullanım" koşuluyla verir; bunlar herkese açık bir sitede yayımlanamaz ve burada elenir.
+// Dönüş: { values (EUR/MWh) | null, note, smard: lisans Bundesnetzagentur | SMARD.de kaynaklı mı }
+export function convertPrice(response, startMs, steps, stepMinutes) {
+  const problem = usable(response, "EUR / MWh", stepMinutes);
+  if (problem) return { values: null, note: problem };
+  const values = toGrid(response, "day_ahead_price", startMs, steps, stepMinutes, 1, 2);
+  if (!values.some((v) => v !== null)) return { values: null, note: "fiyat değeri yok" };
+  return { values, smard: /SMARD/i.test(response.license) };
 }

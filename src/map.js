@@ -14,7 +14,7 @@ function node(name, attrs, parent) {
   return element;
 }
 
-export function createMap(svg, geo, sources, handlers) {
+export function createMap(svg, geo, handlers) {
   let zones = []; // ülke başına: { id, d, bounds, profile, bandGroup, hit, label }
   let hoverRing = null;
   let selectRing = null;
@@ -89,17 +89,17 @@ export function createMap(svg, geo, sources, handlers) {
     if (lastView) render(lastView);
   }
 
-  // view: { mixOf(id) -> { values: [MW...], total }, labelOf(id), ariaOf(id), hover, selected,
-  //         night: gece yarıküresi (GeoJSON) }
+  // view: { bandsOf(id) -> [{ color, share }] ya da veri yoksa null, labelOf(id), ariaOf(id), hover,
+  //         selected, night: gece yarıküresi (GeoJSON) }
   function render(view) {
     lastView = view;
     for (const zone of zones) {
       const [[x0, y0], [x1, y1]] = zone.bounds;
-      const mix = view.mixOf(zone.id);
-      // Verisi olmayan ülke bantsız ve soluk çizilir; sıfır üretim gibi gösterilmez.
-      zone.base.classList.toggle("is-missing", Boolean(mix.missing));
-      zone.label?.group.classList.toggle("is-missing", Boolean(mix.missing));
-      const shares = mix.values.map((v) => (mix.total > 0 ? v / mix.total : 0));
+      const bands = view.bandsOf(zone.id);
+      // Verisi olmayan ülke bantsız ve soluk çizilir; sıfır değer gibi gösterilmez.
+      zone.base.classList.toggle("is-missing", !bands);
+      zone.label?.group.classList.toggle("is-missing", !bands);
+      const shares = (bands || []).map((band) => band.share);
       const cuts = bandCuts(zone.profile, shares, y1 - y0);
       const visible = shares.map((s, i) => (s > 0 ? i : -1)).filter((i) => i >= 0);
 
@@ -113,7 +113,7 @@ export function createMap(svg, geo, sources, handlers) {
         }
         node(
           "rect",
-          { x: x0, y: top, width: x1 - x0, height: Math.max(0, bottom - top), fill: sources[i].color },
+          { x: x0, y: top, width: x1 - x0, height: Math.max(0, bottom - top), fill: bands[i].color },
           zone.bandGroup,
         );
       }

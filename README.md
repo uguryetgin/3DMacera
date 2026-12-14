@@ -18,6 +18,8 @@ yatay renk bantlarıyla boyanır.
 - Sağ panelde dört grafik: gün içi üretim, talep ve üretim, rüzgâr/güneş için gerçekleşen ve gün öncesi
   tahmin, planlanan net sınır ötesi ticaret (komşulara göre dökümüyle). Grafiğe tıklayınca o an seçilir;
   her grafiğin tablo karşılığı vardır.
+- Fiyat kipi: haritanın üstündeki "Üretim | Fiyat" düğmesiyle ülkeler gün öncesi piyasa fiyatına göre tek
+  renkle boyanır; panelde gün içi fiyat grafiği vardır. Türkiye için TL karşılığı da gösterilir.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
   olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
@@ -113,6 +115,8 @@ hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `m
 - `zones.<ülke>.demand` (MW) aynı uzunlukta bir dizidir.
 - `zones.<ülke>.forecast.wind` / `.solar` (MW): gün öncesi tahmin; yalnızca yayımlanan ülkelerde bulunur.
 - `zones.<ülke>.trade.net` ve `.partners.<komşu>` (MW): planlanan ticaret; pozitif ithalat, negatif ihracat.
+- `zones.<ülke>.price.eur` (EUR/MWh): gün öncesi piyasa fiyatı; çok bölgeli ülkelerde bölgelerin ortalaması,
+  bölgeler `price.zones` altında. Türkiye'de `price.try` TL/MWh karşılığıdır.
 - Değeri olmayan adım `null` yazılır; dosyada hiç bulunmayan ülkenin verisi yoktur.
 - Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
 
@@ -131,6 +135,10 @@ hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `m
   "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini içerir. Pompaj tüketimi ve sınır ticareti
   üretim sayılmaz. Tahmin ve ticaret verisi de aynı kaynaktan ve aynı lisansla gelir; ticaret değerleri
   GW'tan MW'a çevrilmiştir.
+- Gün öncesi fiyatlar: Avrupa için Energy-Charts üzerinden, yalnızca yanıtı CC BY 4.0 lisanslı gelen teklif
+  bölgeleri (kaynak: [Bundesnetzagentur | SMARD.de](https://www.smard.de)). Energy-Charts diğer bölgelerin fiyatını
+  "yalnızca özel ve iç kullanım" koşuluyla verdiği için bunlar yayımlanmaz ve haritada "Veri yok" görünür.
+  Türkiye fiyatı (PTF) EPİAŞ'tan gelir; EUR değeri EPİAŞ'ın TCMB kuruyla verdiği değerdir.
 - Ülkelerin toplamını gösteren grafiklere yalnızca gün boyunca neredeyse kesintisiz veri veren ülkeler girer
   (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.
   Böylece eksik veri, toplamı yapay olarak düşmüş göstermez.

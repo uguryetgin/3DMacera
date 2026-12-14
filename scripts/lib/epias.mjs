@@ -11,6 +11,7 @@ export const SERVICES = {
   consumption: "/consumption/data/realtime-consumption", // saatlik tüketim (2 saat geriden gelir)
   wind: "/renewables/data/res-generation-and-forecast", // izlenebilen RES'lerin üretimi ve tahmini
   nominal: "/transmission/data/nominal-capacity", // sınır ötesi ikili anlaşmalar: alış ve satış miktarı
+  price: "/markets/dam/data/mcp", // gün öncesi piyasası takas fiyatı (PTF): TL, EUR ve USD
 };
 
 // Üretim alanları -> haritadaki yedi sınıf. "nuclear" alanı dokümanda henüz yok; eklenirse tanınır.
@@ -76,7 +77,8 @@ function timeOf(item, clockField) {
 
 // Kayıtları 15 dakikalık ızgaraya yerleştirir. Kayıt aralığı ızgaradan genişse (ör. saatlik) değer o
 // aralığın tüm adımlarına yazılır; darsa (ör. 10 dakikalık) adıma düşen kayıtların ortalaması alınır.
-function toGrid(items, clockField, pick, startMs, steps, stepMinutes) {
+function toGrid(items, clockField, pick, startMs, steps, stepMinutes, digits = 0) {
+  const factor = 10 ** digits;
   const stepMs = stepMinutes * 60000;
   const points = items
     .map((item) => ({ time: timeOf(item, clockField), value: pick(item) }))
@@ -96,7 +98,7 @@ function toGrid(items, clockField, pick, startMs, steps, stepMinutes) {
     }
   }
   return {
-    values: sums.map((sum, i) => (counts[i] ? Math.round(sum / counts[i]) : null)),
+    values: sums.map((sum, i) => (counts[i] ? Math.round((sum / counts[i]) * factor) / factor : null)),
     resolutionMinutes: Math.round(interval / 60000),
   };
 }
@@ -165,4 +167,11 @@ export function convertNominal(items, startMs, steps, stepMinutes) {
       : undefined;
   const net = toGrid(items, "time", pick, startMs, steps, stepMinutes).values;
   return anyValue(net) ? { net, partners: {} } : null;
+}
+
+// Piyasa takas fiyatı (PTF): EUR/MWh (kaynağın TCMB kuruyla verdiği değer) ve TL/MWh.
+export function convertPrice(items, startMs, steps, stepMinutes) {
+  const eur = toGrid(items, "hour", (item) => item.priceEur, startMs, steps, stepMinutes, 2).values;
+  const lira = toGrid(items, "hour", (item) => item.price, startMs, steps, stepMinutes, 2).values;
+  return anyValue(eur) ? { eur, try: lira, complete: true } : null;
 }
