@@ -56,15 +56,20 @@ belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 
 ## Otomatik güncelleme
 
-`.github/workflows/update.yml` saatte bir (ayrıca `main` dalına her gönderimde ve elle) çalışır:
+İki iş akışı birbirini beklemeden çalışır:
+
+**`.github/workflows/update.yml`** ("Güncelle ve yayımla") saatte bir, `main` dalına her gönderimde, bir gün
+kesinleşince ve elle çalışır:
 
 1. Bir önceki çalışmanın yayımladığı süren gün dosyalarını siteden geri alır.
 2. Süren günün üretim ve talebini günceller; tahmin, ticaret ve fiyat günde bir kez çekilir. Süren gün depoya
    kaydedilmez, yalnızca yayımlanır (her saat kayıt birikmesin diye).
 3. Siteyi derler ve GitHub Pages'e yayımlar.
-4. Yayından sonra, son 7 günden bitmiş olup kesinleşmemiş günleri (çalışma başına en çok iki gün) tam olarak
-   toplar ve depoya kaydeder; bunlar bir sonraki çalışmada siteye girer. Bir gün, bitiminden üç saat sonra
-   kesinleştirilir.
+
+**`.github/workflows/finalize.yml`** ("Geçmiş günleri kesinleştir") saatte bir çalışır. Son 7 günden bitmiş
+olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olarak toplar ve her birini ayrı ayrı depoya
+kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının hız sınırı yüzünden 45 dakika
+kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başlatır; böylece gün hemen siteye girer.
 
 `collect.yml` ise belirli bir günü ya da tek bir kaynağı elle yeniden toplamak içindir.
 
@@ -88,6 +93,7 @@ belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
+| `.github/workflows/finalize.yml` | Biten günleri kesinleştirip depoya kaydeder |
 
 ## Türkiye verisi (EPİAŞ)
 
