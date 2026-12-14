@@ -20,6 +20,10 @@ yatay renk bantlarıyla boyanır.
   her grafiğin tablo karşılığı vardır.
 - Fiyat kipi: haritanın üstündeki "Üretim | Fiyat" düğmesiyle ülkeler gün öncesi piyasa fiyatına göre tek
   renkle boyanır; panelde gün içi fiyat grafiği vardır. Türkiye için TL karşılığı da gösterilir.
+- Gün özeti çizelgesi (haritanın altında): fiyat, ülkeler arası fiyat farkı, rüzgâr, güneş, talep ve sınır akışı
+  şeritleri; her şeritte gün içi çizgi ve olay kutuları. Bir olay, günün en yüksek ya da en düşük yüzde 20'lik
+  diliminde en az 30 dakika süren aralıktır (güneşte: en yüksek değerin yüzde 90'ının üstü; sınır akışında:
+  ithalat ve ihracat dönemleri). Çizelgeye tıklamak o saate, kutuya tıklamak olayın en uç anına götürür.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
   olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
@@ -71,6 +75,8 @@ belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 | `src/main.js` | Açılış, panel, tablo, dil ve görünüm düğmeleri |
 | `src/map.js` | Haritanın çizimi ve etkileşimi (D3, SVG) |
 | `src/chart.js` | Paneldeki zaman serisi grafikleri (çizgi, yığılmış alan, tablo) |
+| `src/timeline.js` | Gün özeti çizelgesi (şeritler, olay kutuları) |
+| `src/events.js` | Serilerden olay aralıklarını çıkaran kurallar |
 | `src/bands.js` | Payları alanla orantılı bantlara çeviren hesap |
 | `src/sun.js` | Güneşin konumu ve gece yarıküresi |
 | `src/state.js` | Ortak durum ("seçili an", dil, seçim) |

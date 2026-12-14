@@ -4,6 +4,8 @@ import { createStore } from "./state.js";
 import { createMap } from "./map.js";
 import { createChart, niceStep } from "./chart.js";
 import { nightPolygon } from "./sun.js";
+import { createTimeline } from "./timeline.js";
+import { extremes, directions, quantile } from "./events.js";
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -697,6 +699,90 @@ async function init() {
     }, 5 * 60000);
   }
 
+  // --- Gün özeti çizelgesi ---
+  // Şeritler seçili ülkeyi, ülke seçili değilse tüm ülkeleri gösterir (fareyle üzerine gelmek değiştirmez).
+  const timeline = createTimeline($("timeline"), { onScrub });
+  const INK = "#efefef";
+  const timelineCache = new Map();
+  function timelineLanes(id) {
+    const cacheKey = `${id}:${fmt.lang}`;
+    if (timelineCache.has(cacheKey)) return timelineCache.get(cacheKey);
+    const { t } = fmt;
+    const data = daySeries(id);
+    const span = (event) => `${fmt.clock.format(timeOf(event.from))}–${fmt.clock.format(timeOf(event.to + 1))}`;
+    const gw = (v) => `${fmt.gw.format(v / 1000)} GW`;
+    const eur = (v) => `${fmt.price.format(v)} EUR/MWh`;
+    const arrow = { high: "▲", low: "▼" };
+    // Bir serinin yüksek/düşük olayları; names: { high, low } kutu yazıları.
+    const marked = (values, names, format, options) =>
+      extremes(values, options).map((event) => ({
+        ...event,
+        text: `${arrow[event.kind]} ${names[event.kind]} · ${format(event.value)}`,
+        short: arrow[event.kind],
+        detail: `${names[event.kind]}: ${format(event.value)} · ${span(event)}`,
+      }));
+    const lane = (laneId, label, color, values, events, format, extra = {}) => ({
+      id: laneId, label, color, values, events, empty: t.noData,
+      valueText: (step) => (values[step] == null ? "—" : format(values[step])),
+      ...extra,
+    });
+
+    // Fiyat: seçili ülke ya da ortanca
+    const priced = zoneIds.filter((z) => day.zones[z]?.price);
+    const priceValues = id
+      ? stepList.map((i) => priceOf(id, i))
+      : stepList.map((i) => quantile(priced.map((z) => priceOf(z, i)), 0.5));
+    // Fiyat farkı: her adımda en pahalı ile en ucuz ülke
+    const ends = stepList.map((i) => {
+      const here = priced.map((z) => ({ zone: z, value: priceOf(z, i) })).filter((p) => p.value != null).sort((a, b) => a.value - b.value);
+      return here.length >= 2 ? { low: here[0], high: here[here.length - 1] } : null;
+    });
+    const spread = ends.map((e) => (e ? Math.round((e.high.value - e.low.value) * 100) / 100 : null));
+    const gapEvents = extremes(spread, { low: null }).map((event) => {
+      const at = ends[event.peak];
+      return {
+        ...event,
+        text: `▲ ${t.evGap} · ${eur(event.value)}`,
+        short: "▲",
+        detail: `${t.laneSpread}: ${eur(event.value)} · ${span(event)} · ${t.cheapest} ${nameOf(at.low.zone)} ${fmt.price.format(at.low.value)}, ${t.priciest} ${nameOf(at.high.zone)} ${fmt.price.format(at.high.value)}`,
+      };
+    });
+    const sourceAt = (sourceId) => SOURCES.findIndex((s) => s.id === sourceId);
+    const wind = data.generation[sourceAt("wind")].values;
+    const solar = data.generation[sourceAt("solar")].values;
+    const solarMax = Math.max(0, ...solar.filter((v) => v != null));
+    // Sınır akışı: seçili ülke, seçili yoksa Türkiye
+    const tradeZone = id || "TR";
+    const net = day.zones[tradeZone]?.trade?.net || [];
+    const tradeEvents = directions(net).map((event) => {
+      const word = event.kind === "import" ? t.importWord : t.exportWord;
+      const amount = `${fmt.mw.format(Math.abs(event.value))} MW`;
+      return { ...event, text: `${word} · ${t.average} ${amount}`, detail: `${nameOf(tradeZone)} ${word}: ${t.average} ${amount} · ${span(event)}` };
+    });
+
+    const lanes = [
+      lane("price", id ? t.priceWord : t.medianPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice }),
+      lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice }),
+      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw),
+      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { high: 0.9 * solarMax, low: null }) : [], gw, { zeroBased: true }),
+      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw),
+      lane("trade", `${t.laneTrade} · ${nameOf(tradeZone)}`, INK, net, tradeEvents, (v) => `${fmt.mw.format(Math.abs(v))} MW ${v > 0 ? t.importWord : v < 0 ? t.exportWord : ""}`.trim(), { zeroBased: true }),
+    ];
+    timelineCache.set(cacheKey, lanes);
+    return lanes;
+  }
+
+  function renderTimeline(state) {
+    $("timeline-title").textContent = `${fmt.t.timelineTitle} · ${state.selected ? nameOf(state.selected) : fmt.t.allZones(zoneIds.filter((z) => day.zones[z]).length)}`;
+    timeline.update({
+      key: `${state.selected}:${state.lang}`,
+      stepCount,
+      cursor: state.step,
+      timeLabel: (step) => fmt.clock.format(timeOf(step)),
+      lanes: timelineLanes(state.selected),
+    });
+  }
+
   function renderAll(state) {
     if (!fmt || fmt.lang !== state.lang) {
       fmt = formatters(state.lang);
@@ -707,6 +793,7 @@ async function init() {
     renderMap(state);
     renderPanel(state);
     renderCharts(state);
+    renderTimeline(state);
     if (state.view === "table") renderTable(state);
     renderTooltip(state);
   }
