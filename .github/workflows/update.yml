@@ -1,5 +1,5 @@
-# Siteyi kendiliğinden günceller: biten günleri kesinleştirip depoya kaydeder, süren günün verisini
-# toplar, siteyi derler ve GitHub Pages'e yayımlar.
+# Siteyi kendiliğinden günceller: süren günün verisini toplar, siteyi derler ve GitHub Pages'e yayımlar;
+# ardından biten günleri kesinleştirip depoya kaydeder.
 # Saatte bir, main dalına her gönderimde ve Actions sekmesinden elle çalışır.
 # Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
 name: Güncelle ve yayımla
@@ -62,23 +62,6 @@ jobs:
             fi
           done
 
-      # Son 7 günden kesinleşmemiş olanlar (çalışma başına en çok iki gün) tam olarak toplanır ve kaydedilir.
-      - name: Biten günleri kesinleştir ve kaydet
-        env:
-          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
-          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for ROUND in 1 2; do
-            node scripts/collect.mjs --finalize=7 --max=1
-            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
-            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
-            if git diff --cached --quiet; then break; fi
-            git commit -m "Veri: kesinleşen gün"
-            git push || { git pull --rebase && git push; }
-          done
-
       - name: Süren günleri topla
         env:
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
@@ -94,3 +77,22 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
+      # Yayından SONRA: son 7 günden kesinleşmemiş olanlar (çalışma başına en çok iki gün) tam olarak toplanır
+      # ve kaydedilir. Uzun süren bu adım yayını geciktirmesin diye sona alınmıştır; kesinleşen günler bir
+      # sonraki çalışmada siteye girer.
+      - name: Biten günleri kesinleştir ve kaydet
+        env:
+          EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
+          EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for ROUND in 1 2; do
+            node scripts/collect.mjs --finalize=7 --max=1
+            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
+            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
+            if git diff --cached --quiet; then break; fi
+            git commit -m "Veri: kesinleşen gün"
+            git push || { git pull --rebase && git push; }
+          done
