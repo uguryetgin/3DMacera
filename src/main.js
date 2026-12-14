@@ -5,7 +5,7 @@ import { createMap } from "./map.js";
 import { createChart, niceStep } from "./chart.js";
 import { nightPolygon } from "./sun.js";
 import { createTimeline } from "./timeline.js";
-import { extremes, directions, quantile } from "./events.js";
+import { dayExtremes, directions, quantile } from "./events.js";
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -741,19 +741,27 @@ async function init() {
     const arrow = { high: "▲", low: "▼" };
     // Kutuya sığmayan yazının kısa biçimleri, uzundan kısaya: ok + değer ve birim, ok + sayı, yalnızca ok.
     const shortsOf = (mark, formatted) => [...new Set([`${mark} ${formatted}`, `${mark} ${formatted.split(" ")[0]}`, mark])];
-    // Bir serinin yüksek/düşük olayları; names: { high, low } kutu yazıları.
+    // Bir serinin günlük tepe/dip olayları; names: { high, low } kutu yazıları.
     const marked = (values, names, format, options) =>
-      extremes(values, options).map((event) => ({
+      dayExtremes(values, options).map((event) => ({
         ...event,
         text: `${arrow[event.kind]} ${names[event.kind]} · ${format(event.value)}`,
         shorts: shortsOf(arrow[event.kind], format(event.value)),
         detail: `${names[event.kind]}: ${format(event.value)} · ${span(event)}`,
       }));
-    const lane = (laneId, label, color, values, events, format, extra = {}) => ({
-      id: laneId, label, color, values, events, empty: t.noData,
-      valueText: (step) => (values[step] == null ? "—" : format(values[step])),
-      ...extra,
-    });
+    // Süren günde, şeridin son verisinden şimdiye kadarki kısım "veri bekleniyor" olarak taranır.
+    const nowStep = day.meta.partial ? Math.min(stepCount - 1, Math.floor((Date.now() - startMs) / stepMs)) : null;
+    const lane = (laneId, label, color, values, events, format, { noteAt, ...extra } = {}) => {
+      const last = values.findLastIndex((v) => v != null);
+      const pending = nowStep != null && last >= 0 && last < nowStep ? { from: last + 1, to: nowStep } : null;
+      return {
+        id: laneId, label, color, values, events, empty: t.noData, pending,
+        // Fareyle gelinen boşluğun nedeni: eksik ülke verisi ya da henüz yayımlanmamış veri.
+        noteAt: (step) => noteAt?.(step) ?? (pending && step >= pending.from && step <= pending.to ? t.pendingData : null),
+        valueText: (step) => (values[step] == null ? "—" : format(values[step])),
+        ...extra,
+      };
+    };
 
     // Fiyat: seçili ülke ya da ortanca
     const priced = zoneIds.filter((z) => day.zones[z]?.price);
@@ -766,7 +774,7 @@ async function init() {
       return here.length >= 2 ? { low: here[0], high: here[here.length - 1] } : null;
     });
     const spread = ends.map((e) => (e ? Math.round((e.high.value - e.low.value) * 100) / 100 : null));
-    const gapEvents = extremes(spread, { low: null }).map((event) => {
+    const gapEvents = dayExtremes(spread, { low: false }).map((event) => {
       const at = ends[event.peak];
       return {
         ...event,
@@ -789,11 +797,11 @@ async function init() {
     });
 
     const lanes = [
-      lane("price", id ? t.priceWord : t.medianPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice }),
-      lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice }),
-      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw, { noteAt: data.notes.wind }),
-      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { high: 0.9 * solarMax, low: null }) : [], gw, { zeroBased: true, noteAt: data.notes.solar }),
-      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand }),
+      lane("price", id ? t.priceWord : t.medianPrice, INK, priceValues, marked(priceValues, { high: t.evPeak, low: t.evLow }, eur), eur, { empty: t.noPrice, fitEvents: true }),
+      lane("spread", t.laneSpread, INK, spread, gapEvents, eur, { zeroBased: true, empty: t.noPrice, fitEvents: true }),
+      lane("wind", sourceName(SOURCES[sourceAt("wind")]), SOURCES[sourceAt("wind")].color, wind, marked(wind, { high: t.evPeak, low: t.evDip }, gw), gw, { noteAt: data.notes.wind, fitEvents: true }),
+      lane("solar", sourceName(SOURCES[sourceAt("solar")]), SOURCES[sourceAt("solar")].color, solar, solarMax > 0 ? marked(solar, { high: t.evPeak }, gw, { low: false }) : [], gw, { zeroBased: true, noteAt: data.notes.solar, fitEvents: true }),
+      lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand, fitEvents: true }),
       lane("trade", `${t.laneTrade} · ${nameOf(tradeZone)}`, INK, net, tradeEvents, (v) => `${fmt.mw.format(Math.abs(v))} MW ${v > 0 ? t.importWord : v < 0 ? t.exportWord : ""}`.trim(), { zeroBased: true }),
     ];
     timelineCache.set(cacheKey, lanes);

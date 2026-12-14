@@ -40,6 +40,7 @@ export const TEXT = {
     allZones: (n) => `${n} ülke`,
     // Toplamın boş kaldığı anda hangi ülkelerin verisinin eksik olduğu
     missingData: (names, n) => (names ? `${names} verisi eksik` : `${n} ülkenin verisi eksik`),
+    pendingData: "Veri henüz yayımlanmadı",
     country: "Ülke",
     hint: "Bir ülkenin üzerine gelin ya da seçin.",
     legend: "Üretim kaynakları",
@@ -115,6 +116,7 @@ export const TEXT = {
     total: "Total",
     allZones: (n) => `${n} countries`,
     missingData: (names, n) => (names ? `Missing data: ${names}` : `Missing data for ${n} countries`),
+    pendingData: "Data not yet published",
     country: "Country",
     hint: "Hover over or select a country.",
     legend: "Generation sources",
