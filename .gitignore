@@ -1,3 +1,5 @@
 node_modules
 dist
 .cache
+# Dizin her derlemede klasördeki gün dosyalarından yeniden kurulur
+public/data/index.json

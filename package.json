@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "geo": "node scripts/build-geo.mjs",
     "sample": "node scripts/make-sample.mjs",
-    "collect": "node scripts/collect.mjs"
+    "collect": "node scripts/collect.mjs",
+    "index": "node scripts/collect.mjs --index",
+    "predev": "node scripts/collect.mjs --index",
+    "prebuild": "node scripts/collect.mjs --index"
   },
   "dependencies": {
     "d3-geo": "^3.1.2"

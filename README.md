@@ -4,10 +4,9 @@ Avrupa ülkelerinin ve Türkiye'nin elektrik üretim karışımını harita üze
 tamamen durağan (sunucusuz) bir web sayfası. Her ülke, üretim kaynaklarının payına göre
 yatay renk bantlarıyla boyanır.
 
-> **Durum: 4. adım.** Avrupa ülkeleri için gerçek veri gösterilir (elle toplanan günler).
-> Türkiye verisi ve otomatik güncelleme sonraki adımlarda eklenecektir; o zamana kadar Türkiye
-> haritada "Veri yok" olarak görünür. Birleşik Krallık da "Veri yok" görünür: kaynaktaki veri ülkenin
-> yalnızca küçük bir bölümünü kapsadığı için kullanılmamıştır.
+> **Durum:** Site kendiliğinden güncellenir. Avrupa verisi Energy-Charts'tan, Türkiye verisi EPİAŞ'tan gelir.
+> Birleşik Krallık "Veri yok" görünür: kaynaktaki veri ülkenin yalnızca küçük bir bölümünü kapsadığı için
+> kullanılmamıştır.
 
 ## Neler var
 
@@ -19,6 +18,8 @@ yatay renk bantlarıyla boyanır.
 - Sağ panelde dört grafik: gün içi üretim, talep ve üretim, rüzgâr/güneş için gerçekleşen ve gün öncesi
   tahmin, planlanan net sınır ötesi ticaret (komşulara göre dökümüyle). Grafiğe tıklayınca o an seçilir;
   her grafiğin tablo karşılığı vardır.
+- Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
+  olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
 - Tablo görünümü: haritadaki her değer tablo olarak da okunabilir.
 - Türkçe / İngilizce arayüz.
@@ -35,14 +36,30 @@ npm run preview  # derlenmiş siteyi yerelde açar
 Veri dosyalarını üretmek için:
 
 ```bash
-npm run collect -- 2026-12-13   # gerçek gün: public/data/days/<tarih>.json
-npm run geo                     # public/geo/countries.json (ülke sınırları)
-npm run sample                  # public/data/sample-day.json (örnek gün)
+npm run collect -- 2026-12-13        # belirli bir gün: public/data/days/<tarih>.json
+npm run collect -- --live            # süren günler (bugün ve kesinleşmemişse dün)
+npm run collect -- --finalize=7      # son 7 günden kesinleşmemiş olanlar
+npm run geo                          # public/geo/countries.json (ülke sınırları)
+npm run sample                       # public/data/sample-day.json (örnek gün)
 ```
 
 Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniye bekler. Üretim ve talep yaklaşık
-15 dakika, tahmin ve ticaretle birlikte bir gün yaklaşık 45 dakika sürer (`--no-extras` ile yalnızca ilki çekilir). Sayfa en yeni günü açar; adrese `?day=2026-12-04` eklenerek başka bir gün,
-`?day=sample` ile örnek veri açılabilir.
+15 dakika, tahmin ve ticaretle birlikte bir gün yaklaşık 45 dakika sürer. Gün listesi (`public/data/index.json`)
+her derlemede klasördeki dosyalardan yeniden kurulur ve depoda tutulmaz. Adrese `?day=2026-12-04` eklenerek
+belirli bir gün, `?day=sample` ile örnek veri açılabilir.
+
+## Otomatik güncelleme
+
+`.github/workflows/update.yml` saatte bir (ayrıca `main` dalına her gönderimde ve elle) çalışır:
+
+1. Bir önceki çalışmanın yayımladığı süren gün dosyalarını siteden geri alır.
+2. Son 7 günden, bitmiş olup kesinleşmemiş günleri (çalışma başına en çok iki gün) tahmin ve ticaretle birlikte
+   toplar ve depoya kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir.
+3. Süren günün üretim ve talebini günceller; tahmin ve ticaret günde bir kez çekilir. Süren gün depoya
+   kaydedilmez, yalnızca yayımlanır (her saat kayıt birikmesin diye).
+4. Siteyi derler ve GitHub Pages'e yayımlar.
+
+`collect.yml` ise belirli bir günü ya da tek bir kaynağı elle yeniden toplamak içindir.
 
 ## Dosya yapısı
 
@@ -61,7 +78,7 @@ Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniy
 | `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts ve EPİAŞ) |
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
-| `.github/workflows/deploy.yml` | GitHub Pages yayını |
+| `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
 
 ## Türkiye verisi (EPİAŞ)
 
@@ -89,7 +106,7 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 ## Veri dosyası biçimi
 
 `public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
-hangi günlerin bulunduğunu listeler:
+hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `meta.final` verinin kesinleştiğini belirtir:
 
 - `meta.start`: günün başladığı an (UTC), `meta.stepMinutes`: adım uzunluğu, `meta.timezone`: gösterim saat dilimi.
 - `zones.<ülke>.generation.<kaynak>`: adım başına MW değerleri; her değer, döneminin **başlangıcını** gösterir.
@@ -114,8 +131,9 @@ hangi günlerin bulunduğunu listeler:
   "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini içerir. Pompaj tüketimi ve sınır ticareti
   üretim sayılmaz. Tahmin ve ticaret verisi de aynı kaynaktan ve aynı lisansla gelir; ticaret değerleri
   GW'tan MW'a çevrilmiştir.
-- Ülkelerin toplamını gösteren grafiklerde, bir adımda veri veren ülke sayısı günün en yükseğinden azsa
-  o adım boş bırakılır; böylece eksik ülke yüzünden toplam yapay olarak düşmüş görünmez.
+- Ülkelerin toplamını gösteren grafiklere yalnızca gün boyunca neredeyse kesintisiz veri veren ülkeler girer
+  (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.
+  Böylece eksik veri, toplamı yapay olarak düşmüş göstermez.
 - Ülke sınırları: [Natural Earth](https://www.naturalearthdata.com/) (kamu malı), `world-atlas` paketi üzerinden.
 - Renkler, koyu zeminde komşu bantlar için renk körlüğü denetiminden geçirilmiştir. Yedi rengin tümü
   her çift için ayırt edilebilir olamayacağından, bant sırası sabittir ve her değer ayrıca ipucunda,
