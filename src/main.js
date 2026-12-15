@@ -93,7 +93,8 @@ async function init() {
     selected: zoneIds.includes(saved?.selected) ? saved.selected : null,
     view: saved?.view === "table" ? "table" : "map",
     // Harita kipi: üretim karışımı, gün öncesi fiyat ya da ülke bayrakları (bayrakta panel ve tablo üretimi gösterir)
-    mode: ["price", "flag"].includes(saved?.mode) ? saved.mode : "generation",
+    // Varsayılan kip bayraktır; üretim ve fiyat düğmeyle seçilir.
+    mode: ["generation", "price", "flag"].includes(saved?.mode) ? saved.mode : "flag",
     playing: false,
   });
 
@@ -825,7 +826,7 @@ async function init() {
     thead.append(head);
     const tbody = make("tbody");
     const rows = [
-      [`${t.priceWord} (EUR/MWh)`, eur(trPrice), eur(otherPrice), lira == null ? null : `${fmt.price.format(lira)} TL/MWh`],
+      [`${t.priceWord} (EUR/MWh)`, eur(trPrice), eur(otherPrice), lira == null ? null : `${fmt.mw.format(lira)} TL/MWh`],
       [t.renewShare, pct(shareOf(trMix, RENEWABLE)), pct(shareOf(otherMix, RENEWABLE))],
       [t.fossilShare, pct(shareOf(trMix, FOSSIL)), pct(shareOf(otherMix, FOSSIL))],
       [`${t.demand} (GW)`, gw(demandAt("TR")), gw(demandAt(otherScope))],

@@ -31,7 +31,7 @@ yatay renk bantlarıyla boyanır.
 - Ortalama fiyat, fiyatı olan ülkelerin **o günkü ortalama talebine göre ağırlıklı** ortalamasıdır; talep
   verisi olmayan ülke (ör. Danimarka) ortalamaya girmez. Ağırlık günlük olduğu için talebi henüz yayımlanmamış
   saatlerde de ortalama hesaplanır.
-- Bayrak kipi: "Üretim | Fiyat | Bayrak" düğmesindeki üçüncü seçenek; ülkelerin içi üretim bantları yerine
+- Bayrak kipi (açılışta varsayılan): "Üretim | Fiyat | Bayrak" düğmesindeki üçüncü seçenek; ülkelerin içi üretim bantları yerine
   kendi bayrağıyla boyanır (ülke sınırına kırpılır, uzun ya da yayvan ülkelerde oran en çok %25 esnetilir).
   Etiket yine toplam üretimdir; panel, tablo ve ipuçları üretimi göstermeye devam eder.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
