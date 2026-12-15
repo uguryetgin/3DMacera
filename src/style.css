@@ -1019,3 +1019,13 @@ tr.is-missing {
     font-size: 11px;
   }
 }
+
+/* Gün özetinde şerit grubu başlığı (ör. Türkiye) */
+.tl-group {
+  margin-top: 6px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}

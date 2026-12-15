@@ -1028,6 +1028,36 @@ async function init() {
       lane("demand", t.demand, INK, data.demand, marked(data.demand, { high: t.evHigh, low: t.evLow }, gw), gw, { noteAt: data.notes.demand, fitEvents: true, alt: ex?.demand }),
       lane("trade", `${t.laneTrade} · ${nameOf(tradeZone)}`, INK, net, tradeEvents, (v) => `${fmt.mw.format(Math.abs(v))} MW ${v > 0 ? t.importWord : v < 0 ? t.exportWord : ""}`.trim(), { zeroBased: true }),
     ];
+
+    // Türkiye şeritleri: fiyat, talep, üretim, rüzgâr ve güneş için günün tepe ve dip anları. Türkiye seçiliyken
+    // yukarıdaki şeritler zaten Türkiye'yi gösterdiği için eklenmez.
+    const tr = day.zones.TR;
+    if (tr?.generation && id !== "TR") {
+      const trName = nameOf("TR");
+      const trPrice = stepList.map((i) => priceOf("TR", i));
+      const lira = tr.price?.try || [];
+      // Fiyat olaylarının ayrıntısında TL karşılığı da yazılır.
+      const priceEvents = marked(trPrice, { high: t.evPeak, low: t.evLow }, eur).map((event) => ({
+        ...event,
+        detail: lira[event.peak] == null ? event.detail : `${event.detail} · ${fmt.mw.format(lira[event.peak])} TL/MWh`,
+      }));
+      const trTotal = stepList.map((i) => {
+        const values = SOURCES.map((s) => tr.generation[s.id][i]);
+        return values.some((v) => v == null) ? null : values.reduce((a, b) => a + b, 0);
+      });
+      const trWind = tr.generation.wind;
+      const trSolar = tr.generation.solar;
+      const trSolarMax = Math.max(0, ...trSolar.filter((v) => v != null));
+      // Şeritler "Türkiye" başlığı altında durduğu için adlarda ülke tekrar yazılmaz.
+      const named = (word) => word;
+      lanes.push(
+        lane("tr-price", named(t.priceWord), INK, trPrice, priceEvents, eur, { empty: t.noPrice, fitEvents: true, group: trName }),
+        lane("tr-demand", named(t.demand), INK, tr.demand || [], marked(tr.demand || [], { high: t.evHigh, low: t.evLow }, gw), gw, { fitEvents: true }),
+        lane("tr-generation", named(t.generation), INK, trTotal, marked(trTotal, { high: t.evHigh, low: t.evLow }, gw), gw, { fitEvents: true }),
+        lane("tr-wind", named(sourceName(SOURCES[sourceAt("wind")])), SOURCES[sourceAt("wind")].color, trWind, marked(trWind, { high: t.evPeak, low: t.evDip }, gw), gw, { fitEvents: true }),
+        lane("tr-solar", named(sourceName(SOURCES[sourceAt("solar")])), SOURCES[sourceAt("solar")].color, trSolar, trSolarMax > 0 ? marked(trSolar, { high: t.evPeak }, gw, { low: false }) : [], gw, { zeroBased: true, fitEvents: true }),
+      );
+    }
     timelineCache.set(cacheKey, lanes);
     return lanes;
   }
