@@ -98,7 +98,7 @@ async function init() {
     playing: false,
   });
 
-  // --- Gün öncesi fiyat (EUR/MWh) ---
+  // --- Gün öncesi fiyat (€/MWh) ---
   const priceOf = (id, step) => day.zones[id]?.price?.eur?.[step] ?? null;
 
   // Toplam kapsamları: null tüm ülkeler (Türkiye dahil), EX_TR Türkiye hariç, diğer değerler tek ülke.
@@ -236,10 +236,10 @@ async function init() {
       row.append(make("span", "tip-value", `${fmt.price.format(amount)} ${unit}`), make("span", "tip-name", label));
       tooltip.append(row);
     };
-    line(value, "EUR/MWh", t.priceWord);
+    line(value, "€/MWh", t.priceWord);
     if (price.try?.[state.step] != null) line(price.try[state.step], "TL/MWh", t.priceWord);
     for (const [zone, values] of Object.entries(price.zones || {})) {
-      if (values[state.step] != null) line(values[state.step], "EUR/MWh", zone);
+      if (values[state.step] != null) line(values[state.step], "€/MWh", zone);
     }
     if (price.complete === false) tooltip.append(make("p", "tip-note", t.pricePartial));
   }
@@ -272,8 +272,12 @@ async function init() {
     $("mix-summary").textContent = t.mixDetails;
     $("hint").textContent = t.hint;
     renderFooter();
-    $("map-wrap").hidden = state.view !== "map";
+    // Fiyat kipinde harita yerine fiyata göre sıralı renkli liste gösterilir.
+    const priceMode = state.mode === "price";
+    $("map-wrap").hidden = state.view !== "map" || priceMode;
+    $("price-list").hidden = state.view !== "map" || !priceMode;
     $("table-wrap").hidden = state.view !== "table";
+    $("view-map").textContent = priceMode ? t.list : t.map;
 
     const legend = $("legend");
     if (state.mode === "price") {
@@ -299,12 +303,12 @@ async function init() {
     night.append(make("span", "swatch swatch-night"), make("span", "", t.night));
     const line = make("span", "legend-item");
     line.append(make("span", "line-key"), make("span", "", t.terminator));
-    legend.append(night, line);
+    // Fiyat kipinde harita yerine liste olduğu için haritaya ait öğeler (gece, çizgi, veri yok) yazılmaz.
+    if (state.mode !== "price") legend.append(night, line);
     if (state.mode === "price" && zoneIds.some((id) => day.zones[id]?.price?.complete === false)) {
       legend.append(make("span", "legend-item", `* ${t.priceStar}`));
     }
-    const lacks = (id) => (state.mode === "price" ? priceOf(id, state.step) == null : mixOf(id, state.step).missing);
-    if (zoneIds.some(lacks)) {
+    if (state.mode !== "price" && zoneIds.some((id) => mixOf(id, state.step).missing)) {
       const missing = make("span", "legend-item");
       missing.append(make("span", "swatch swatch-missing"), make("span", "", t.noData));
       legend.append(missing);
@@ -368,7 +372,7 @@ async function init() {
         // Yıldız: fiyat ülkenin yalnızca bazı teklif bölgelerine ait (diğerleri yayımlanamıyor).
         if (value == null) return null;
         const star = day.zones[id].price.complete === false ? "*" : "";
-        return { label: fmt.mw.format(value) + star, full: `${fmt.price.format(value)} EUR/MWh${star ? ` (${fmt.t.pricePartial})` : ""}` };
+        return { label: fmt.mw.format(value) + star, full: `${fmt.price.format(value)} €/MWh${star ? ` (${fmt.t.pricePartial})` : ""}` };
       }
       const mix = mixOf(id, state.step);
       const text = `${fmt.gw.format(mix.total / 1000)} GW`;
@@ -449,7 +453,7 @@ async function init() {
   function renderPriceTable(state) {
     const { t } = fmt;
     const head = make("tr");
-    head.append(make("th", "", t.country), make("th", "num", "EUR/MWh"), make("th", "num", "TL/MWh"), make("th", "", t.priceZones));
+    head.append(make("th", "", t.country), make("th", "num", "€/MWh"), make("th", "num", "TL/MWh"), make("th", "", t.priceZones));
     const thead = make("thead");
     thead.append(head);
     const tbody = make("tbody");
@@ -684,8 +688,8 @@ async function init() {
       ...common,
       key: `price:${id}:${state.lang}`,
       title: id ? t.chartPrice : `${t.avgPrice} · ${t.allZones(weightedCount(zoneIds))}`,
-      unit: "EUR/MWh",
-      format: (v) => `${fmt.price.format(v)} EUR/MWh`,
+      unit: "€/MWh",
+      format: (v) => `${fmt.price.format(v)} €/MWh`,
       series: priceSeries,
       legend: both ? priceSeries : null,
       // Ortalamanın nasıl hesaplandığı ipucunda yazılır.
@@ -786,6 +790,52 @@ async function init() {
     partnersBox.append(list);
   }
 
+  // --- Fiyat listesi: fiyat kipinde haritanın yerine ---
+  // Ülkeler seçili andaki gün öncesi fiyata göre sıralanır. Çubuğun rengi fiyat sınıfıdır (açıklamadaki
+  // ölçek), uzunluğu günün en yüksek fiyatına göre ölçeklenir; böylece oynatma sırasında ölçek değişmez.
+  const priceMax = allPrices.length ? Math.max(1, ...allPrices) : 1;
+  const euro = (v) => `${fmt.mw.format(v)} €`;
+  function renderPriceList(state) {
+    const { t } = fmt;
+    const box = $("price-list");
+    const rows = zoneIds
+      .map((id) => ({ id, value: priceOf(id, state.step) }))
+      .filter((row) => row.value != null)
+      .sort((a, b) => b.value - a.value);
+    const missing = zoneIds.filter((id) => priceOf(id, state.step) == null);
+    box.replaceChildren();
+    const avg = weightedPrice(zoneIds, state.step);
+    if (avg != null) {
+      const avgEx = hasTR ? weightedPrice(listOf(EX_TR), state.step) : null;
+      const both = hasTR && avgEx != null ? ` (${t.withTR}) · ${euro(avgEx)} (${t.withoutTR})` : "";
+      box.append(make("p", "plist-avg", `${t.avgPrice}: ${euro(avg)}${both} · ${t.avgPriceNote}`));
+    }
+    const list = make("ol", "plist");
+    for (const { id, value } of rows) {
+      const item = make("li");
+      const button = make("button", "plist-row");
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(state.selected === id));
+      const flag = make("img", "plist-flag");
+      flag.src = `${base}flags/${id.toLowerCase()}.svg`;
+      flag.alt = "";
+      // Yıldız: fiyat ülkenin yalnızca bazı teklif bölgelerine ait.
+      const star = day.zones[id].price.complete === false ? "*" : "";
+      const track = make("span", "plist-track");
+      const fill = make("span", "plist-fill");
+      fill.style.setProperty("width", `${(Math.max(0, value) / priceMax) * 100}%`);
+      fill.style.setProperty("background-color", PRICE_RAMP[priceClass(value)]);
+      track.append(fill);
+      button.append(flag, make("span", "plist-name", nameOf(id) + star), track, make("span", "plist-value", euro(value)));
+      button.title = `${nameOf(id)}: ${fmt.price.format(value)} €/MWh${star ? ` (${t.pricePartial})` : ""}`;
+      button.addEventListener("click", () => store.set({ selected: store.get().selected === id ? null : id }));
+      item.append(button);
+      list.append(item);
+    }
+    box.append(list);
+    if (missing.length) box.append(make("p", "plist-missing", `${t.noPriceFor}: ${missing.map(nameOf).join(", ")}`));
+  }
+
   // --- Türkiye kıyası ---
   // Ülke seçili değilken (ya da Türkiye seçiliyken) Türkiye, Türkiye hariç Avrupa ile; başka bir ülke
   // seçiliyken o ülkeyle karşılaştırılır. Fareyle bir ülkenin üzerine gelmek kıyası değiştirmez.
@@ -823,7 +873,7 @@ async function init() {
     thead.append(head);
     const tbody = make("tbody");
     const rows = [
-      [`${t.priceWord} (EUR/MWh)`, eur(trPrice), eur(otherPrice), lira == null ? null : `${fmt.mw.format(lira)} TL/MWh`],
+      [`${t.priceWord} (€/MWh)`, eur(trPrice), eur(otherPrice), lira == null ? null : `${fmt.mw.format(lira)} TL/MWh`],
       [t.renewShare, pct(shareOf(trMix, RENEWABLE)), pct(shareOf(otherMix, RENEWABLE))],
       [t.fossilShare, pct(shareOf(trMix, FOSSIL)), pct(shareOf(otherMix, FOSSIL))],
       [`${t.demand} (GW)`, gw(demandAt("TR")), gw(demandAt(otherScope))],
@@ -837,13 +887,13 @@ async function init() {
     }
     $("compare-table").replaceChildren(thead, tbody);
 
-    // Fiyat farkı: karşı fiyat pozitifse yüzde olarak, değilse (sıfır ya da eksi fiyat) EUR/MWh olarak.
+    // Fiyat farkı: karşı fiyat pozitifse yüzde olarak, değilse (sıfır ya da eksi fiyat) €/MWh olarak.
     let diff = "";
     if (trPrice != null && otherPrice != null) {
       const gap = trPrice - otherPrice;
       if (Math.abs(gap) < 0.05) diff = t.priceSame;
       else {
-        const amount = `${fmt.price.format(Math.abs(gap))} EUR/MWh`;
+        const amount = `${fmt.price.format(Math.abs(gap))} €/MWh`;
         diff = otherPrice > 0 ? `${t.priceDiff(fmt.pct.format(Math.abs(gap) / otherPrice), gap < 0)} (${amount})` : t.priceDiff(amount, gap < 0);
       }
     }
@@ -876,8 +926,8 @@ async function init() {
       chartWord: t.chartWord,
       timeHeader: t.timeLabel,
       title: t.chartCompare(otherName),
-      unit: "EUR/MWh",
-      format: (v) => `${fmt.price.format(v)} EUR/MWh`,
+      unit: "€/MWh",
+      format: (v) => `${fmt.price.format(v)} €/MWh`,
       series,
       legend: series,
       noteAt: other ? null : () => t.avgPriceNote,
@@ -949,7 +999,7 @@ async function init() {
     // Günün sonuna kadar süren olayın bitişi ertesi günün 00:00'ı değil, 24:00 olarak yazılır.
     const span = (event) => `${fmt.clock.format(timeOf(event.from))}–${event.to + 1 >= stepCount ? "24:00" : fmt.clock.format(timeOf(event.to + 1))}`;
     const gw = (v) => `${fmt.gw.format(v / 1000)} GW`;
-    const eur = (v) => `${fmt.price.format(v)} EUR/MWh`;
+    const eur = (v) => `${fmt.price.format(v)} €/MWh`;
     const arrow = { high: "▲", low: "▼" };
     // Kutuya sığmayan yazının kısa biçimleri, uzundan kısaya: ok + değer ve birim, ok + sayı, yalnızca ok.
     const shortsOf = (mark, formatted) => [...new Set([`${mark} ${formatted}`, `${mark} ${formatted.split(" ")[0]}`, mark])];
@@ -1055,6 +1105,7 @@ async function init() {
     renderCharts(state);
     renderTimeline(state);
     if (state.view === "table") renderTable(state);
+    else if (state.mode === "price") renderPriceList(state);
     renderTooltip(state);
   }
 
