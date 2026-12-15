@@ -940,6 +940,23 @@ tr.is-missing {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* Değer sütunları arasında boşluk; başlıklar tek satırda kalır */
+.compare-table th + th,
+.compare-table th + td,
+.compare-table td + td {
+  padding-left: 14px;
+}
+.compare-table thead th {
+  white-space: nowrap;
+}
+/* Dar panelde tablo taşmasın: sütun genişlikleri sabit, satır adları gerekirse iki satıra iner */
+.compare-table {
+  table-layout: fixed;
+}
+.compare-table th:first-child {
+  width: 44%;
+  white-space: normal;
+}
 .compare-table th:first-child {
   text-align: left;
   font-weight: 400;
