@@ -112,9 +112,11 @@ export function createMap(svg, geo, handlers) {
       const [[x0, y0], [x1, y1]] = zone.bounds;
       // Bayrak kipi: ülkenin içi, sınırlarına kırpılmış bayrağıyla doldurulur (taşan kısım kesilir).
       const flag = view.flagOf?.(zone.id);
+      // Bayrakla boyanan ülkenin o anda verisi yoksa bayrak soluk çizilir; etiket "Veri yok" der.
+      zone.bandGroup.classList.toggle("is-dim", Boolean(flag) && !view.bandsOf(zone.id));
       if (flag) {
         zone.base.classList.remove("is-missing");
-        zone.label?.group.classList.remove("is-missing");
+        zone.label?.group.classList.toggle("is-missing", !view.bandsOf(zone.id));
         zone.bandGroup.replaceChildren();
         // Bayraklar 4:3'tür. Uzun ya da yayvan ülkede bayrağın daha çoğu görünsün diye oran en çok %25
         // esnetilir; görsel, ülkenin çerçevesini tamamen kaplayacak kadar büyütülüp ortalanır (taşan kesilir).
