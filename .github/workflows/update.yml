@@ -30,7 +30,7 @@ jobs:
   update:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -88,6 +88,17 @@ jobs:
           path: './dist'
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      # GitHub'ın paket servisi yeni yüklenen paketi bazen hemen göremiyor ("Fetching artifact metadata failed",
+      # Aralık 2026'da iki kez görüldü). Böyle olursa bir dakika beklenip aynı paket bir kez daha yayımlanır;
+      # ikinci deneme de düşerse çalışma başarısız sayılır.
+      - name: Yayından önce bekle (ikinci deneme)
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - name: Deploy to GitHub Pages (ikinci deneme)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
       # GitHub zamanlanmış çalışmaları geciktirebilir ya da hiç başlatmayabilir. Bitmiş günler yine de
