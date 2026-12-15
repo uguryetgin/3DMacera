@@ -24,7 +24,7 @@
 //                    (ör. --source=energinet,neso --patch 2026-12-12)
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
 import {
   convertPublicPower, convertForecast, convertTrade, convertPrice, BIDDING_ZONES, PUBLISHABLE_PRICE_ZONES,
@@ -444,9 +444,15 @@ async function collectDay(date, options) {
     console.log(`${date}: hiçbir kaynak güncellenemedi, dosya değiştirilmedi`);
     return false;
   }
-  // Henüz bitmemiş günde hiç değer yoksa (gece yarısından hemen sonra) dosya yazılmaz.
-  if (!Object.values(zones).some((zone) => zone.generation[sourceIds[0]].some((v) => v !== null))) {
-    console.log(`${date}: henüz veri yok, dosya yazılmadı`);
+  // Süren günün dosyası, ülkelerin en az yarısının üretim verisi gelene kadar yazılmaz. Gece yarısından
+  // sonraki ilk saatlerde yalnızca hızlı yayımlayan birkaç kaynak veri verir; dosya o hâliyle yayımlansa
+  // site yeni günü neredeyse boş bir haritayla açardı. Bu sürede site bir önceki günü gösterir.
+  const withGeneration = Object.values(zones).filter((zone) => zone.generation?.[sourceIds[0]]?.some((v) => v !== null)).length;
+  const needed = isOver ? 1 : Math.ceil(Object.keys(ZONES).length / 2);
+  if (withGeneration < needed) {
+    // Önceki çalışmadan kalan (yayından devralınan) yetersiz dosya da kaldırılır, yoksa yayımlanırdı.
+    if (!isOver && existsSync(file)) unlinkSync(file);
+    console.log(`${date}: henüz yeterli veri yok (${withGeneration}/${Object.keys(ZONES).length} ülke), dosya yazılmadı`);
     return false;
   }
   // Kesinleşmiş gün: gün bitmiş, kaynakların veriyi tamamlaması için yeterli süre geçmiş ve Avrupa verisi

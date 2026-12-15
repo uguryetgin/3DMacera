@@ -1,0 +1,34 @@
+# Saatlik tetikleyici: GitHub'ın zamanlanmış çalışmaları bu depoda başlatmaması (ya da geciktirmesi)
+# durumunda sitenin yine saatte bir güncellenmesi için. Yaklaşık 55 dakika bekler, "Güncelle ve yayımla"yı
+# başlatır ve kendini yeniden başlatır; böylece kesintisiz bir zincir oluşur.
+# Zincir bir şekilde koparsa "Güncelle ve yayımla" her çalışmasında onu yeniden başlatır; zamanlama
+# çalışırsa aşağıdaki seyrek zamanlama da aynı işi görür. Aynı anda yalnızca bir bekleyiş yürür.
+name: Saatlik tetikleyici
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */6 * * *'
+
+permissions:
+  actions: write # yayını ve bir sonraki bekleyişi başlatmak için
+
+concurrency:
+  group: 'heartbeat'
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Bekle
+        run: sleep 3300
+      - name: Yayını ve bir sonraki bekleyişi başlat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/dispatches" -f ref=main \
+            || echo "::warning::Yayın başlatılamadı."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/heartbeat.yml/dispatches" -f ref=main \
+            || echo "::warning::Sonraki bekleyiş başlatılamadı; bir sonraki yayın zinciri yeniden başlatacak."
