@@ -27,6 +27,10 @@ yatay renk bantlarıyla boyanır.
   vardır: günün en yüksek ve en düşük anı; kutu, değerin bu uca yakın kaldığı (günün değer aralığının yüzde 5'i
   içinde) dönemi kapsar. Sınır akışında kutular ithalat ve ihracat dönemleridir. Süren günde verisi henüz
   yayımlanmamış kısım taralıdır. Çizelgeye tıklamak o saate, kutuya tıklamak olayın en uç anına götürür.
+- Gün özetinin altında "Türkiye" bölümü: fiyat (PTF), talep, üretim, rüzgâr ve güneş şeritleri; her birinde
+  günün tepe (▲) ve dip (▼) anı birer tuş olarak durur (güneşte yalnızca tepe). Tuşa basınca o saate gidilir;
+  fiyatın ayrıntısında TL karşılığı da yazar. Türkiye seçiliyken üstteki şeritler zaten Türkiye'yi gösterdiği
+  için bu bölüm gizlenir.
 - Türkiye kıyası (sağ panel): seçili anda Türkiye ile Türkiye hariç Avrupa'nın (ya da seçili ülkenin) fiyatı,
   yenilenebilir ve fosil payları, talebi ve üretim karışımı; altında gün boyu iki fiyatın grafiği.
 - Türkiye dahil / hariç: ülke seçili değilken her toplam ve ortalama iki kez verilir (panel, tablolar, grafikler

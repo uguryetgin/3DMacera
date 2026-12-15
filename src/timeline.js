@@ -84,6 +84,8 @@ export function createTimeline(container, { onScrub }) {
     }
     body.replaceChildren();
     lanes = model.lanes.map((lane, index) => {
+      // Şerit grubu başlığı (ör. "Türkiye"): grubun ilk şeridinden önce ince bir başlık satırı.
+      if (lane.group) el("div", "tl-group", lane.group, body);
       const row = el("div", "tl-row", undefined, body);
       row.dataset.lane = String(index);
       const label = el("div", "tl-label", undefined, row);
