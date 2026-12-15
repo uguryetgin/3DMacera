@@ -48,6 +48,14 @@
           </div>
         </div>
         <div class="legend" id="legend"></div>
+        <div class="lock-box" id="lock-box" hidden>
+          <button type="button" class="ghost" id="lock-open"></button>
+          <form class="lock-form" id="lock-form" hidden>
+            <input type="password" id="lock-input" autocomplete="current-password" />
+            <button type="submit" class="ghost" id="lock-submit"></button>
+          </form>
+          <span class="lock-status" id="lock-status" role="status"></span>
+        </div>
       </section>
       <section class="card timeline-card">
         <h2 id="timeline-title"></h2>
