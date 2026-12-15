@@ -93,8 +93,8 @@ async function init() {
     selected: zoneIds.includes(saved?.selected) ? saved.selected : null,
     view: saved?.view === "table" ? "table" : "map",
     // Harita kipi: üretim karışımı, gün öncesi fiyat ya da ülke bayrakları (bayrakta panel ve tablo üretimi gösterir)
-    // Varsayılan kip bayraktır; üretim ve fiyat düğmeyle seçilir.
-    mode: ["generation", "price", "flag"].includes(saved?.mode) ? saved.mode : "flag",
+    // Harita kipi: üretim (ülkeler bayrağıyla boyanır, etikette toplam üretim) ya da gün öncesi fiyat
+    mode: saved?.mode === "price" ? "price" : "generation",
     playing: false,
   });
 
@@ -259,10 +259,8 @@ async function init() {
     $("time").setAttribute("aria-label", t.timeLabel);
     $("mode-generation").textContent = t.modeGeneration;
     $("mode-price").textContent = t.modePrice;
-    $("mode-flag").textContent = t.modeFlag;
     $("mode-generation").setAttribute("aria-pressed", String(state.mode === "generation"));
     $("mode-price").setAttribute("aria-pressed", String(state.mode === "price"));
-    $("mode-flag").setAttribute("aria-pressed", String(state.mode === "flag"));
     $("view-map").textContent = t.map;
     $("view-table").textContent = t.table;
     $("view-map").setAttribute("aria-pressed", String(state.view === "map"));
@@ -288,10 +286,9 @@ async function init() {
         item.append(swatch(color), make("span", "", last ? `≥ ${fmt.mw.format(from)}` : `${fmt.mw.format(from)} – ${fmt.mw.format(from + priceStep)}`));
         legend.append(item);
       });
-    } else if (state.mode === "flag") {
-      legend.replaceChildren(make("span", "legend-title", t.flagLegend), make("span", "legend-item", t.flagNote));
     } else {
-      legend.replaceChildren(make("span", "legend-title", t.legend));
+      // Haritada bayraklar var; kaynak renkleri panel çubuklarını ve grafikleri açıklar.
+      legend.replaceChildren(make("span", "legend-item", t.flagNote), make("span", "legend-title", t.legend));
       for (const source of SOURCES) {
         const item = make("span", "legend-item");
         item.append(swatch(source.color), make("span", "", sourceName(source)));
@@ -307,7 +304,7 @@ async function init() {
       legend.append(make("span", "legend-item", `* ${t.priceStar}`));
     }
     const lacks = (id) => (state.mode === "price" ? priceOf(id, state.step) == null : mixOf(id, state.step).missing);
-    if (state.mode !== "flag" && zoneIds.some(lacks)) {
+    if (zoneIds.some(lacks)) {
       const missing = make("span", "legend-item");
       missing.append(make("span", "swatch swatch-missing"), make("span", "", t.noData));
       legend.append(missing);
@@ -355,7 +352,8 @@ async function init() {
 
   function renderMap(state) {
     const priceMode = state.mode === "price";
-    // Harita aynı çizimi kullanır: üretimde kaynak bantları, fiyatta tek renkli sınıf.
+    // Üretimde ülkeler bayrağıyla boyanır (verisi olmayan soluk); fiyatta tek renkli sınıf. Kaynak payları
+    // haritada değil, panelde ve tabloda gösterilir.
     const bandsOf = (id) => {
       if (priceMode) {
         const value = priceOf(id, state.step);
@@ -373,16 +371,15 @@ async function init() {
         return { label: fmt.mw.format(value) + star, full: `${fmt.price.format(value)} EUR/MWh${star ? ` (${fmt.t.pricePartial})` : ""}` };
       }
       const mix = mixOf(id, state.step);
-      const text = fmt.gw.format(mix.total / 1000);
-      return mix.missing ? null : { label: text, full: `${text} GW` };
+      const text = `${fmt.gw.format(mix.total / 1000)} GW`;
+      return mix.missing ? null : { label: text, full: text };
     };
     map.render({
       hover: state.hover,
       selected: state.selected,
       night: nightPolygon(timeOf(state.step)),
       bandsOf,
-      // Bayrak kipinde ülkelerin içi bayrakla doldurulur; etiket yine toplam üretimdir.
-      flagOf: state.mode === "flag" ? (id) => `${base}flags/${id.toLowerCase()}.svg` : null,
+      flagOf: priceMode ? null : (id) => `${base}flags/${id.toLowerCase()}.svg`,
       labelOf: (id) => shown(id)?.label ?? fmt.t.noData,
       ariaOf: (id) => `${nameOf(id)}: ${shown(id)?.full ?? fmt.t.noData}`,
     });
@@ -1072,7 +1069,6 @@ async function init() {
   });
   $("mode-generation").addEventListener("click", () => store.set({ mode: "generation" }));
   $("mode-price").addEventListener("click", () => store.set({ mode: "price" }));
-  $("mode-flag").addEventListener("click", () => store.set({ mode: "flag" }));
   $("view-map").addEventListener("click", () => store.set({ view: "map" }));
   $("view-table").addEventListener("click", () => store.set({ view: "table", hover: null }));
 

@@ -1007,3 +1007,8 @@ tr.is-missing {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
+/* Verisi olmayan ülkenin bayrağı soluk */
+#map g.is-dim {
+  opacity: 0.35;
+}

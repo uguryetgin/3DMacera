@@ -9,8 +9,10 @@ yatay renk bantlarıyla boyanır.
 
 ## Neler var
 
-- Ülke başına renk bantları; bantların **alanı** kaynağın payıyla orantılıdır.
-- Toplam üretim etiketleri (GW), renk açıklaması, üzerine gelince ayrıntı kutusu.
+- Haritada ülkeler kendi bayrağıyla boyanır (ülke sınırına kırpılır; uzun ya da yayvan ülkelerde oran en çok
+  %25 esnetilir); etikette birimiyle toplam üretim yazar (ör. "67,3 GW"). O anda verisi olmayan ülkenin bayrağı
+  soluktur ve etiketinde "Veri yok" yazar. Kaynak payları sağ panelde, tabloda ve ipucunda gösterilir.
+- Üzerine gelince ayrıntı kutusu.
 - Sağ panelde seçili ülkenin ya da tüm ülkelerin üretim karışımı.
 - Zaman kaydırıcı ve oynatma: gün boyunca 15 dakikalık adımlarla ilerler (Türkiye saati).
 - Gece/gündüz: gün doğumu / batımı çizgisi ve gece tarafının karartılması, seçili ana göre hesaplanır.
@@ -31,9 +33,6 @@ yatay renk bantlarıyla boyanır.
 - Ortalama fiyat, fiyatı olan ülkelerin **o günkü ortalama talebine göre ağırlıklı** ortalamasıdır; talep
   verisi olmayan ülke (ör. Danimarka) ortalamaya girmez. Ağırlık günlük olduğu için talebi henüz yayımlanmamış
   saatlerde de ortalama hesaplanır.
-- Bayrak kipi (açılışta varsayılan): "Üretim | Fiyat | Bayrak" düğmesindeki üçüncü seçenek; ülkelerin içi üretim bantları yerine
-  kendi bayrağıyla boyanır (ülke sınırına kırpılır, uzun ya da yayvan ülkelerde oran en çok %25 esnetilir).
-  Etiket yine toplam üretimdir; panel, tablo ve ipuçları üretimi göstermeye devam eder.
 - Gün seçici: önceki/sonraki gün ve tarih listesi. En yeni gün açıkken sayfa beş dakikada bir yeni veri
   olup olmadığına bakar ve varsa kendini yeniler.
 - Eksik veri sıfır gibi değil, "Veri yok" olarak gösterilir.
