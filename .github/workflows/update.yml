@@ -4,7 +4,6 @@
 # Saatte bir (saatlik tetikleyiciyle; GitHub zamanlaması çalışırsa onunla da), main dalına her gönderimde,
 # bir gün kesinleşince ve Actions sekmesinden elle çalışır.
 # Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
-# KISITLI_FIYAT_SIFRESI tanımlıysa kısıtlı lisanslı fiyatlar da toplanır ve yalnızca şifreli yayımlanır.
 name: Güncelle ve yayımla
 
 on:
@@ -57,11 +56,8 @@ jobs:
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          mkdir -p public/data/days public/data/locked
+          mkdir -p public/data/days
           for DAY in "$(TZ=Europe/Istanbul date -d yesterday +%F)" "$(TZ=Europe/Istanbul date +%F)"; do
-            # Günün şifreli kısıtlı fiyat dosyası da (varsa) devralınır.
-            LOCKED="public/data/locked/$DAY.json"
-            [ -f "$LOCKED" ] || curl -fsS --max-time 30 "$BASE_URL/data/locked/$DAY.json" -o "$LOCKED" 2>/dev/null || rm -f "$LOCKED"
             FILE="public/data/days/$DAY.json"
             [ -f "$FILE" ] && continue
             if curl -fsS --max-time 30 "$BASE_URL/data/days/$DAY.json" -o /tmp/day.json \
@@ -77,7 +73,6 @@ jobs:
         env:
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
-          KISITLI_FIYAT_SIFRESI: ${{ secrets.KISITLI_FIYAT_SIFRESI }}
         run: node scripts/collect.mjs --live
 
       - name: Build
@@ -107,7 +102,6 @@ jobs:
       - name: Gerekirse kesinleştirmeyi başlat
         env:
           GH_TOKEN: ${{ github.token }}
-          KISITLI_FIYAT_SIFRESI: ${{ secrets.KISITLI_FIYAT_SIFRESI }}
         run: |
           WAITING=$(node scripts/collect.mjs --pending=7)
           if [ "$WAITING" -gt 0 ]; then

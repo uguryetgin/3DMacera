@@ -6,7 +6,6 @@ import { createChart, niceStep } from "./chart.js";
 import { nightPolygon } from "./sun.js";
 import { createTimeline } from "./timeline.js";
 import { dayExtremes, directions } from "./events.js";
-import { fetchLocked, decrypt, savedPassword, savePassword, forgetPassword } from "./locked.js";
 
 const $ = (id) => document.getElementById(id);
 const base = import.meta.env.BASE_URL;
@@ -69,20 +68,6 @@ async function init() {
   const [geo, loaded] = await Promise.all([loadJson("geo/countries.json"), loadDay()]);
   const { day, index } = loaded;
   const zoneIds = geo.zones.features.map((f) => f.properties.id);
-  // Kısıtlı lisanslı fiyatlar: günün şifreli dosyası varsa ve bu sekmede parola girilmişse çözülür.
-  // durum: none (bu gün için dosya yok) | locked (parola girilmedi) | open (çözüldü) | wrong (parola tutmadı)
-  const lockedBox = loaded.date && !day.meta.sample ? await fetchLocked(base, loaded.date) : null;
-  let lockedStatus = lockedBox ? "locked" : "none";
-  let restricted = null; // ülke -> { zones: { bölge: değerler } }
-  if (lockedBox && savedPassword()) {
-    try {
-      restricted = await decrypt(lockedBox, savedPassword());
-      lockedStatus = "open";
-    } catch {
-      forgetPassword();
-      lockedStatus = "wrong";
-    }
-  }
   // Dosya bir günü kapsar; adımlar başlangıç anından itibaren sayılır ve dönemin başını gösterir.
   const startMs = Date.parse(day.meta.start);
   const stepMs = day.meta.stepMinutes * 60000;
@@ -114,18 +99,11 @@ async function init() {
   });
 
   // --- Gün öncesi fiyat (€/MWh) ---
-  // Kısıtlı fiyat açıksa ülkenin fiyatı, açık ve kısıtlı bütün bölgelerinin ortalamasıdır.
-  const isRestricted = (id) => Boolean(restricted?.[id]);
-  const priceOf = (id, step) => {
-    if (!isRestricted(id)) return day.zones[id]?.price?.eur?.[step] ?? null;
-    const open = day.zones[id]?.price;
-    const series = [...Object.values(open?.zones || (open ? { all: open.eur } : {})), ...Object.values(restricted[id].zones)];
-    const here = series.map((values) => values[step]).filter((v) => v != null);
-    return here.length ? Math.round((here.reduce((a, b) => a + b, 0) / here.length) * 100) / 100 : null;
-  };
-  const hasPrice = (id) => Boolean(day.zones[id]?.price) || isRestricted(id);
-  // Fiyat yalnızca ülkenin bazı bölgelerinin ortalaması mı (kısıtlı fiyat açıkken bütün bölgeler vardır)
-  const partialPrice = (id) => !isRestricted(id) && day.zones[id]?.price?.complete === false;
+  // Ülke fiyatı, yayımlanabilir (açık lisanslı) teklif bölgelerinin ortalamasıdır.
+  const priceOf = (id, step) => day.zones[id]?.price?.eur?.[step] ?? null;
+  const hasPrice = (id) => Boolean(day.zones[id]?.price);
+  // Fiyat yalnızca ülkenin bazı bölgelerinin ortalaması mı (diğer bölgeleri yayımlanamıyor)
+  const partialPrice = (id) => day.zones[id]?.price?.complete === false;
 
   // Toplam kapsamları: null tüm ülkeler (Türkiye dahil), EX_TR Türkiye hariç, diğer değerler tek ülke.
   // Türkiye verisi olan günlerde toplam ve ortalamalar iki kapsamla yan yana gösterilir.
@@ -268,11 +246,7 @@ async function init() {
     for (const [zone, values] of Object.entries(price.zones || {})) {
       if (values[state.step] != null) line(values[state.step], "€/MWh", zone);
     }
-    for (const [zone, values] of Object.entries(restricted?.[state.hover]?.zones || {})) {
-      if (values[state.step] != null) line(values[state.step], "€/MWh", `${zone} 🔒`);
-    }
-    if (isRestricted(state.hover)) tooltip.append(make("p", "tip-note", t.lockedMark));
-    else if (partialPrice(state.hover)) tooltip.append(make("p", "tip-note", t.pricePartial));
+    if (partialPrice(state.hover)) tooltip.append(make("p", "tip-note", t.pricePartial));
   }
 
   function renderChrome(state) {
@@ -305,15 +279,6 @@ async function init() {
     renderFooter();
     $("map-wrap").hidden = state.view !== "map";
     $("table-wrap").hidden = state.view !== "table";
-    // Kısıtlı fiyat denetimi yalnızca fiyat kipinde ve günün şifreli dosyası varken görünür.
-    $("lock-box").hidden = state.mode !== "price" || lockedStatus === "none";
-    $("lock-open").textContent = lockedStatus === "open" ? t.lockedClose : t.lockedButton;
-    $("lock-input").setAttribute("placeholder", t.lockedPassword);
-    $("lock-input").setAttribute("aria-label", t.lockedPassword);
-    $("lock-submit").textContent = t.lockedSubmit;
-    if (!$("lock-status").dataset.busy) {
-      $("lock-status").textContent = lockedStatus === "open" ? t.lockedOn : lockedStatus === "wrong" ? t.lockedWrong : "";
-    }
 
     const legend = $("legend");
     if (state.mode === "price") {
@@ -375,8 +340,8 @@ async function init() {
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
+    if (day.meta.toppedUpAt) footer.append(`${t.toppedUp}: ${fmt.stamp.format(Date.parse(day.meta.toppedUpAt))}. `);
     footer.append(`${t.boundaries}. ${t.flagsCredit}.`);
-    if (lockedStatus === "open") footer.append(` ${t.lockedFooter}.`);
   }
 
   function renderTime(state) {
@@ -409,9 +374,8 @@ async function init() {
         // Yıldız: fiyat ülkenin yalnızca bazı teklif bölgelerine ait (diğerleri yayımlanamıyor).
         if (value == null) return null;
         const star = partialPrice(id) ? "*" : "";
-        const lock = isRestricted(id) ? " 🔒" : "";
-        const note = star ? ` (${fmt.t.pricePartial})` : lock ? ` (${fmt.t.lockedMark})` : "";
-        return { label: `${fmt.mw.format(value)} €${star}${lock}`, full: `${fmt.price.format(value)} €/MWh${note}` };
+        const note = star ? ` (${fmt.t.pricePartial})` : "";
+        return { label: `${fmt.mw.format(value)} €${star}`, full: `${fmt.price.format(value)} €/MWh${note}` };
       }
       const mix = mixOf(id, state.step);
       const text = `${fmt.gw.format(mix.total / 1000)} GW`;
@@ -516,7 +480,7 @@ async function init() {
       const price = day.zones[id]?.price;
       const tr = make("tr", value == null ? "is-missing" : "");
       const lira = price?.try?.[state.step];
-      const zones = [...Object.entries(price?.zones || {}), ...Object.entries(restricted?.[id]?.zones || {}).map(([zone, values]) => [`${zone} 🔒`, values])]
+      const zones = Object.entries(price?.zones || {})
         .filter(([, values]) => values[state.step] != null)
         .map(([zone, values]) => `${zone} ${fmt.price.format(values[state.step])}`)
         .join(" · ");
@@ -1142,42 +1106,6 @@ async function init() {
   });
   $("mode-generation").addEventListener("click", () => store.set({ mode: "generation" }));
   $("mode-price").addEventListener("click", () => store.set({ mode: "price" }));
-  // Kısıtlı fiyatlar: parola doğruysa oturuma kaydedilir ve sayfa aynı görünümle yeniden açılır (bütün
-  // ortalamalar, renk ölçeği ve grafikler kısıtlı fiyatlarla baştan kurulsun diye).
-  const reopen = () => {
-    const state = store.get();
-    try {
-      sessionStorage.setItem("restore", JSON.stringify({ date: loaded.date, step: state.step, selected: state.selected, view: state.view, mode: state.mode }));
-    } catch {
-      // depolama kapalıysa görünüm sıfırlanır
-    }
-    location.reload();
-  };
-  $("lock-open").addEventListener("click", () => {
-    if (lockedStatus === "open") {
-      forgetPassword();
-      return void reopen();
-    }
-    $("lock-form").hidden = !$("lock-form").hidden;
-    if (!$("lock-form").hidden) $("lock-input").focus();
-  });
-  $("lock-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const password = $("lock-input").value;
-    if (!password || !lockedBox) return;
-    const status = $("lock-status");
-    status.dataset.busy = "1";
-    status.textContent = fmt.t.lockedChecking;
-    try {
-      await decrypt(lockedBox, password);
-      savePassword(password);
-      reopen();
-    } catch {
-      status.textContent = fmt.t.lockedWrong;
-      delete status.dataset.busy;
-      $("lock-input").select();
-    }
-  });
   $("view-map").addEventListener("click", () => store.set({ view: "map" }));
   $("view-table").addEventListener("click", () => store.set({ view: "table", hover: null }));
 

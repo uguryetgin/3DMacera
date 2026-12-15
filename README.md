@@ -98,6 +98,24 @@ olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olara
 kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının hız sınırı yüzünden 45 dakika
 kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başlatır; böylece gün hemen siteye girer.
 
+Kesinleşmiş günde sonradan yayımlanan veri de eklenir: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
+ülkelerin talebi ya da üretimi gün kesinleştiğinde henüz eksik olabilir. Gün bittikten **14–17 saat** sonra, sonra
+yedinci güne kadar günde bir kez (26–29, 50–53, … saat; UTC 11–14 ve 23–02 arası), talebi ya da üretimi tam
+olmayan ülkeler yalnızca kendi kaynaklarından yeniden istenir. Yeni adım
+geldiyse ve kaynak o ülkenin dosyada değeri olan her adımını da veriyorsa, ülkenin talebi ve üretimi kaynağın
+güncel hâliyle değiştirilir; kaynaklar ilk yayımladıkları değeri sonradan düzeltebiliyor (14 Aralık'ta İsviçre'nin
+talebi ilk yayımda iki kat yüksekti). Kaynak daha azını veriyorsa (ya da bir üretim serisi geçici olarak eksik
+görünüyorsa) yalnızca boş adımlar doldurulur. Dosyadaki veri hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`). Yeni adım
+gelmezse dosya yazılmaz. Bu aralıklar dışında denenmez; böylece kaynakta hiç gelmeyen boşluklar (ör. İrlanda)
+için her saat boşuna çalışılmaz. Elle de yapılabilir (`--source=` ile yalnızca belirli kaynaklar):
+
+```bash
+npm run collect -- --topup 2026-12-14   # kesinleşmiş günün eksik adımlarını kaynaklardan tamamlar
+```
+
+Süren günde yayımlanabilir bölgelerinin fiyatı eksik kalan ülkelerin (ör. Belçika, İsviçre; kaynak bazı bölgeleri
+gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca bu bölgeler için yeniden denenir.
+
 `collect.yml` ise belirli bir günü ya da tek bir kaynağı elle yeniden toplamak içindir.
 
 ## Dosya yapısı
@@ -157,7 +175,7 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
   yarım saatlik üretim karışımı ("Historic generation mix", UTC); ithalat üretim sayılmaz, pompaj depolama
   hidroya, biyokütle "Diğer"e sayılır. Talep, günde bir kez yayımlanan "Demand Data Update" veri setinin
   gerçekleşen değerleridir: ulusal talep (ND) + dağıtım şebekesine bağlı rüzgâr ve güneş üretimi. Talep ertesi
-  sabah geldiği için süren günde boştur; kesinleşmiş güne sonradan eklenir. Fiyat yoktur (kaynakta yayımlanabilir
+  sabah geldiği için süren günde boştur; kesinleşmiş güne sonradan eklenir (bkz. "Otomatik güncelleme"). Fiyat yoktur (kaynakta yayımlanabilir
   fiyat bulunamadı). Veri Büyük Britanya'yı kapsar; Kuzey İrlanda (İrlanda ile ortak piyasada) bu veride yoktur,
   ama haritada Birleşik Krallık'ın parçası olarak aynı renklerle görünür.
 
@@ -165,25 +183,13 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 npm run collect -- --source=energinet,neso --patch 2026-12-12   # kesinleşmiş günü bu iki kaynakla tamamlar
 ```
 
-## Kısıtlı (şifreli) fiyatlar
+## Kısıtlı lisanslı fiyatlar
 
 Energy-Charts, yayımlanabilir 15 teklif bölgesi dışındaki gün öncesi fiyatları (İspanya, Portekiz, İtalya'nın diğer
 bölgeleri, Kuzey ve Baltık ülkeleri, Romanya, Bulgaristan, Yunanistan, Hırvatistan, Slovakya, İrlanda) *"yalnızca
-özel ve kurum içi kullanım; harici ya da ticari kullanım yasak"* koşuluyla verir. Bu fiyatlar sitede **açık
-yayımlanmaz**:
-
-- Depo ayarlarında `KISITLI_FIYAT_SIFRESI` gizli değeri tanımlıysa toplayıcı bu fiyatları da çeker, parolayla
-  şifreler (AES-256-GCM, anahtar PBKDF2-SHA256 ile 310.000 turda türetilir) ve yalnızca
-  `public/data/locked/<tarih>.json` olarak yazar. Düz metin hiçbir dosyaya, kayda ya da günlüğe yazılmaz.
-- Sitede fiyat kipinde "🔒 Kısıtlı fiyatlar" düğmesi çıkar; parola girilince veri tarayıcıda çözülür ve harita,
-  ortalamalar, grafikler bu fiyatlarla birlikte gösterilir (etikette 🔒 işaretiyle). Parola sunucuya gönderilmez,
-  yalnızca o sekmenin oturum belleğinde tutulur; "Kilitle" ya da sekmeyi kapatmak siler.
-- Gizli değer tanımlı değilse hiçbir şey değişmez; şifreli dosya üretilmez.
-- **Lisans uyarısı:** Parola yalnızca erişimi sınırlar; veri sağlayıcının "yalnızca özel ve kurum içi kullanım"
-  koşulunu ortadan kaldırmaz. Parolayı paylaşmak ve bu verinin kullanımı, depo sahibinin sorumluluğundadır.
-
-Süren günde fiyatı eksik kalan ülkeler (kaynak bazı bölgeleri gün içinde geç yayımlayabiliyor) her saatlik
-çalışmada yeniden denenir.
+özel ve kurum içi kullanım; harici ya da ticari kullanım yasak"* koşuluyla verir. Bu fiyatlar **hiç istenmez,
+toplanmaz ve yayımlanmaz**; haritada bu ülkeler fiyat kipinde "Veri yok" görünür, birden çok bölgeli ülkelerde
+fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır (yıldızla işaretli).
 
 ## Veri dosyası biçimi
 
