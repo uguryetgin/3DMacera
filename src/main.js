@@ -340,6 +340,7 @@ async function init() {
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
+    if (day.meta.toppedUpAt) footer.append(`${t.toppedUp}: ${fmt.stamp.format(Date.parse(day.meta.toppedUpAt))}. `);
     footer.append(`${t.boundaries}. ${t.flagsCredit}.`);
   }
 

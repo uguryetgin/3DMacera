@@ -22,8 +22,9 @@
 //   --refresh        önbelleği yok sayar, her şeyi yeniden ister
 //   --patch          belirtilen kesinleşmiş günleri yalnızca --source kaynaklarıyla tamamlar, gün kesin kalır
 //                    (ör. --source=energinet,neso --patch 2026-12-12)
-//   --topup          belirtilen kesinleşmiş günlerin eksik adımlarını (talep ve üretim) kaynaklardan tamamlar;
-//                    var olan hiçbir değer değişmez, gün kesin kalır (ör. --topup 2026-12-14)
+//   --topup          belirtilen kesinleşmiş günlerin eksik talep ve üretimini kaynaklardan tamamlar; kaynak
+//                    ülkenin bütün gününü veriyorsa güncel değerleri kullanılır, veri kaybolmaz, gün kesin kalır
+//                    (ör. --topup 2026-12-14; --source= ile yalnızca belirli kaynaklar)
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
@@ -48,8 +49,11 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 // Kesinleşmiş günde geç yayımlanan veri sonradan tamamlanır: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
 // ülkelerin talebi ya da üretimi gün kesinleştiğinde henüz eksik olabilir (Aralık 2026'da Bulgaristan). Gün
 // bittikten sonra yalnızca bu saat aralıklarında denenir; kaynakta hiç gelmeyen boşluk (ör. İrlanda) için her
-// saat boşuna çalışılmaz. Her aralık en az iki saatlik yayını kapsar; yalnızca eksik adımlar doldurulur.
-const TOP_UP_WINDOWS_H = [[14, 17], [26, 29], [50, 53]];
+// saat boşuna çalışılmaz. Her aralık en az iki saatlik yayını kapsar; nasıl tamamlandığı topUpDay'de.
+// İlk aralık NESO'nun sabah yenilemesinden sonradır; ardından --finalize ufku (7 gün) boyunca günde bir kez.
+// Bütün günler Türkiye saatiyle gece yarısı bittiği için aralıklar her gün aynı UTC saatlerine (11-14, 23-02)
+// düşer; bu yüzden fazladan aralık, fazladan çalışma başlatmaz.
+const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
@@ -471,7 +475,12 @@ async function topUpDay(date, gaps) {
         + Array.from({ length: STEPS }, (_, i) => sourceIds.every((id) => target.generation[id][i] == null) && sourceIds.some((id) => fresh.generation?.[id]?.[i] != null)).filter(Boolean).length;
       if (gained === 0) continue;
       const demandCovers = covers(fresh.demand, target.demand);
-      const generationCovers = sourceIds.every((id) => covers(fresh.generation?.[id], target.generation[id]));
+      // Kaynak bir üretim serisini geçici olarak vermezse (ör. pompaj depolama) toplam düşük görünür; böyle bir
+      // yanıt, dosyadaki tam toplamın yerine geçmesin diye yalnızca boşlukları doldurur.
+      const totalAt = (generation, i) => sourceIds.reduce((sum, id) => sum + (generation?.[id]?.[i] ?? 0), 0);
+      const noSharpDrop = Array.from({ length: STEPS }, (_, i) => i).every((i) =>
+        target.generation[sourceIds[0]][i] == null || totalAt(fresh.generation, i) >= 0.85 * totalAt(target.generation, i));
+      const generationCovers = sourceIds.every((id) => covers(fresh.generation?.[id], target.generation[id])) && noSharpDrop;
       const demand = demandCovers ? filledSteps(fresh.demand) - filledSteps(target.demand) : fillMissing(target.demand, fresh.demand);
       if (demandCovers) target.demand = [...fresh.demand];
       const generation = generationCovers
@@ -558,7 +567,11 @@ async function collectDay(date, options) {
       }
     }
     attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
-    for (const [extra, list] of Object.entries(result.alsoCredit || {})) attribution.set(extra, { ...ATTRIBUTION[extra], zones: list });
+    // Yalnızca fiyatı yeniden denenen çalışmada liste o ülkelerden ibarettir; önceki atıf listesiyle birleştirilir.
+    for (const [extra, list] of Object.entries(result.alsoCredit || {})) {
+      const zones = sourceOptions.extras ? list : [...new Set([...(attribution.get(extra)?.zones || []), ...list])].sort();
+      attribution.set(extra, { ...ATTRIBUTION[extra], zones });
+    }
     updated++;
   }
   // Başka kaynaktan alınan fiyatlar ilgili ülkeye eklenir; ülkenin üretim verisi yoksa yalnız fiyatla durur.
@@ -699,7 +712,8 @@ const options = {
   sources: requestedSources,
 };
 const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
-// Tamamlama, sayı sınırına bakılmadan önce yapılır: gün başına bir iki hızlı istektir.
+// Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir (Energy-Charts'ta ülke başına
+// 31 sn), birkaç dakikayı geçmez.
 const patches = finalize > 0 ? patchDays(finalize) : [];
 const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);

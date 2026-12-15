@@ -99,18 +99,22 @@ kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlay�
 kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başlatır; böylece gün hemen siteye girer.
 
 Kesinleşmiş günde sonradan yayımlanan veri de eklenir: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
-ülkelerin talebi ya da üretimi gün kesinleştiğinde henüz eksik olabilir. Gün bittikten **14–17, 26–29 ve 50–53
-saat** sonra, talebi ya da üretimi tam olmayan ülkeler yalnızca kendi kaynaklarından yeniden istenir. Yeni adım
+ülkelerin talebi ya da üretimi gün kesinleştiğinde henüz eksik olabilir. Gün bittikten **14–17 saat** sonra, sonra
+yedinci güne kadar günde bir kez (26–29, 50–53, … saat; UTC 11–14 ve 23–02 arası), talebi ya da üretimi tam
+olmayan ülkeler yalnızca kendi kaynaklarından yeniden istenir. Yeni adım
 geldiyse ve kaynak o ülkenin dosyada değeri olan her adımını da veriyorsa, ülkenin talebi ve üretimi kaynağın
 güncel hâliyle değiştirilir; kaynaklar ilk yayımladıkları değeri sonradan düzeltebiliyor (14 Aralık'ta İsviçre'nin
-talebi ilk yayımda iki kat yüksekti). Kaynak daha azını veriyorsa yalnızca boş adımlar doldurulur. Dosyadaki veri
-hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`). Yeni adım
+talebi ilk yayımda iki kat yüksekti). Kaynak daha azını veriyorsa (ya da bir üretim serisi geçici olarak eksik
+görünüyorsa) yalnızca boş adımlar doldurulur. Dosyadaki veri hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`). Yeni adım
 gelmezse dosya yazılmaz. Bu aralıklar dışında denenmez; böylece kaynakta hiç gelmeyen boşluklar (ör. İrlanda)
 için her saat boşuna çalışılmaz. Elle de yapılabilir (`--source=` ile yalnızca belirli kaynaklar):
 
 ```bash
 npm run collect -- --topup 2026-12-14   # kesinleşmiş günün eksik adımlarını kaynaklardan tamamlar
 ```
+
+Süren günde yayımlanabilir bölgelerinin fiyatı eksik kalan ülkelerin (ör. Belçika, İsviçre; kaynak bazı bölgeleri
+gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca bu bölgeler için yeniden denenir.
 
 `collect.yml` ise belirli bir günü ya da tek bir kaynağı elle yeniden toplamak içindir.
 
@@ -186,9 +190,6 @@ bölgeleri, Kuzey ve Baltık ülkeleri, Romanya, Bulgaristan, Yunanistan, Hırva
 özel ve kurum içi kullanım; harici ya da ticari kullanım yasak"* koşuluyla verir. Bu fiyatlar **hiç istenmez,
 toplanmaz ve yayımlanmaz**; haritada bu ülkeler fiyat kipinde "Veri yok" görünür, birden çok bölgeli ülkelerde
 fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır (yıldızla işaretli).
-
-Süren günde fiyatı eksik kalan ülkeler (kaynak bazı bölgeleri gün içinde geç yayımlayabiliyor) her saatlik
-çalışmada yeniden denenir.
 
 ## Veri dosyası biçimi
 
