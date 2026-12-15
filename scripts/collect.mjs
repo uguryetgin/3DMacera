@@ -32,6 +32,7 @@ import {
 import * as epias from "./lib/epias.mjs";
 import * as energinet from "./lib/energinet.mjs";
 import * as neso from "./lib/neso.mjs";
+import * as locked from "./lib/locked.mjs";
 
 const API = "https://api.energy-charts.info/v2";
 const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
@@ -137,7 +138,8 @@ async function request(endpoint, query) {
   return { error: "hız sınırı aşılamadı" };
 }
 
-async function collectEnergyCharts(date, startMs, { refresh, extras }) {
+// priceRetry: tahmin ve ticaret istenmediğinde yalnızca fiyatı yeniden denenecek ülkeler (Set) ya da null.
+async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry = null }) {
   const dayIsOver = startMs + 24 * 3600000 < Date.now();
   const range = `start=${isoMinute(startMs)}&end=${isoMinute(startMs + 24 * 3600000 - 60000)}`;
   const cacheDir = new URL(`.cache/energy-charts/${date}/`, root);
@@ -207,15 +209,26 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
       console.log(`  ${zone}  ticaret ${trade ? `${Object.keys(trade.partners).length} komşu` : "kullanılamadı"}`);
     }
   }
-  // Gün öncesi fiyatlar: bölge başına bir istek; yalnızca CC BY 4.0 lisanslı yanıtlar kullanılır.
+  // Gün öncesi fiyatlar: bölge başına bir istek. Yayımlanabilir (CC BY 4.0) bölgeler gün dosyasına yazılır.
+  // Kısıtlı lisanslı bölgeler yalnızca parola tanımlıysa istenir ve yalnızca şifreli dosyaya yazılır.
   const priced = [];
   const foreignPrices = {}; // üretimi başka kaynaktan gelen ülkelerin fiyatı (ör. Danimarka)
-  async function prices() {
+  const restricted = {}; // ülke -> { zones: { bölge: değerler } } (şifrelenecek)
+  const lockKey = locked.password();
+  async function prices(onlyZones = null) {
     // Üretimi başka kaynaktan gelen ülkenin de fiyatı burada olabilir (ör. Danimarka); o yüzden Türkiye
     // dışındaki tüm ülkelere bakılır (Türkiye'nin fiyatı EPİAŞ'tan gelir).
     for (const zone of Object.values(ZONES).sort()) {
-      if (zone === "TR") continue;
+      if (zone === "TR" || (onlyZones && !onlyZones.has(zone))) continue;
       const all = BIDDING_ZONES[zone] || [];
+      if (lockKey) {
+        for (const bzn of all.filter((id) => !PUBLISHABLE_PRICE_ZONES.has(id))) {
+          const body = await load(`price-${bzn.replace(/[()]/g, "_")}`, "price", `bzn=${encodeURIComponent(bzn)}`);
+          if (!body || body.none) continue;
+          const { values } = convertPrice(body, startMs, STEPS, STEP_MINUTES, { restricted: true });
+          if (values) ((restricted[zone] ??= { zones: {} }).zones[bzn] = values);
+        }
+      }
       const parts = {};
       for (const bzn of all.filter((id) => PUBLISHABLE_PRICE_ZONES.has(id))) {
         const body = await load(`price-${bzn.replace(/[()]/g, "_")}`, "price", `bzn=${encodeURIComponent(bzn)}`);
@@ -242,10 +255,12 @@ async function collectEnergyCharts(date, startMs, { refresh, extras }) {
       zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
       zones[zone].price = price;
     }
-    console.log(`  fiyat: ${Object.values(zones).filter((z) => z.price).length + Object.keys(foreignPrices).length} ülke`);
+    const lockedNote = lockKey ? `, kısıtlı ${Object.keys(restricted).length} ülke (şifreli)` : "";
+    console.log(`  fiyat${onlyZones ? ` (yeniden deneme: ${[...onlyZones].join(", ")})` : ""}: ${Object.values(zones).filter((z) => z.price).length + Object.keys(foreignPrices).length} ülke${lockedNote}`);
   }
   if (extras) await Promise.all([forecasts(), trades(), prices()]);
-  return { zones, problems, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
+  else if (priceRetry?.size) await prices(priceRetry);
+  return { zones, problems, foreignPrices, restricted, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -365,6 +380,60 @@ async function collectNeso(date, startMs) {
   return { zones: { GB: zone }, problems };
 }
 
+// --- Kısıtlı (şifreli) fiyatlar ---
+const lockedFile = (date) => new URL(`public/data/locked/${date}.json`, root);
+// Parola tanımlıysa günün şifreli dosyası çözülür; yoksa, okunamazsa ya da parola tutmazsa null.
+function readLocked(date) {
+  const key = locked.password();
+  if (!key || !existsSync(lockedFile(date))) return null;
+  return locked.decrypt(JSON.parse(readFileSync(lockedFile(date))), key);
+}
+function writeLocked(date, found) {
+  const key = locked.password();
+  if (!key || Object.keys(found).length === 0) return;
+  const merged = readLocked(date) || {};
+  for (const [zone, entry] of Object.entries(found)) merged[zone] = { zones: { ...(merged[zone]?.zones || {}), ...entry.zones } };
+  mkdirSync(new URL("public/data/locked/", root), { recursive: true });
+  writeFileSync(lockedFile(date), JSON.stringify(locked.encrypt(merged, key)));
+  console.log(`  kısıtlı fiyatlar: ${Object.keys(merged).length} ülke şifreli dosyaya yazıldı`);
+}
+
+// Süren günde fiyatı eksik kalan ülkeler: yayımlanabilir bölgesi eksik ya da (parola tanımlıysa) kısıtlı
+// bölgesi şifreli dosyada eksik olanlar. Tahmin ve ticaret yeniden istenmediği çalışmalarda yalnızca bunların
+// fiyatı yeniden denenir (kaynak bazı bölgelerin fiyatını gün içinde geç yayımlayabiliyor).
+function priceGaps(previous, previousLocked) {
+  const out = new Set();
+  const full = (values) => Array.isArray(values) && values.length === STEPS && values.every((v) => v != null);
+  for (const zone of Object.values(ZONES)) {
+    if (zone === "TR") continue;
+    const all = BIDDING_ZONES[zone] || [];
+    const open = all.filter((bzn) => PUBLISHABLE_PRICE_ZONES.has(bzn));
+    const price = previous?.zones?.[zone]?.price;
+    if (open.length && !(price && (all.length > 1 ? open.every((bzn) => full(price.zones?.[bzn])) : full(price.eur)))) out.add(zone);
+    const closed = all.filter((bzn) => !PUBLISHABLE_PRICE_ZONES.has(bzn));
+    if (locked.password() && closed.length && !closed.every((bzn) => full(previousLocked?.[zone]?.zones?.[bzn]))) out.add(zone);
+  }
+  return out;
+}
+
+// Kesinleşmiş bir gün için yalnızca kısıtlı fiyatları toplayıp şifreli dosyaya yazar (gün dosyasına dokunmaz).
+async function collectLockedOnly(date) {
+  if (!locked.password()) return false;
+  const startMs = startOf(date);
+  const range = `start=${isoMinute(startMs)}&end=${isoMinute(startMs + DAY_MS - 60000)}`;
+  const found = {};
+  for (const zone of Object.values(ZONES).sort()) {
+    for (const bzn of (BIDDING_ZONES[zone] || []).filter((id) => !PUBLISHABLE_PRICE_ZONES.has(id))) {
+      const result = await request("price", `bzn=${encodeURIComponent(bzn)}&${range}`);
+      if (!result.body) continue;
+      const { values } = convertPrice(result.body, startMs, STEPS, STEP_MINUTES, { restricted: true });
+      if (values) (found[zone] ??= { zones: {} }).zones[bzn] = values;
+    }
+  }
+  writeLocked(date, found);
+  return Object.keys(found).length > 0;
+}
+
 const COLLECTORS = {
   "energy-charts": collectEnergyCharts,
   epias: collectEpias,
@@ -392,9 +461,12 @@ async function collectDay(date, options) {
   );
   const problems = [];
   const foreignPrices = {};
+  const restrictedFound = {};
   let updated = 0;
   for (const source of options.sources) {
     const sourceOptions = { ...options, extras: wantsExtras(source) };
+    // Tahmin ve ticaret yeniden istenmiyorsa, fiyatı eksik kalan ülkelerin fiyatı yine de denenir.
+    if (source === "energy-charts" && !sourceOptions.extras) sourceOptions.priceRetry = priceGaps(previous, readLocked(date));
     const result = await COLLECTORS[source](date, startMs, sourceOptions);
     if (result.skipped) {
       console.log(`  ${source} atlandı: ${result.skipped}`);
@@ -417,6 +489,7 @@ async function collectDay(date, options) {
     Object.assign(zones, result.zones);
     for (const [zone, price] of Object.entries(keptPrices)) if (zones[zone] && !zones[zone].price) zones[zone].price = price;
     Object.assign(foreignPrices, result.foreignPrices || {});
+    Object.assign(restrictedFound, result.restricted || {});
     // Tahmin ve ticaret bu çalıştırmada istenmediyse dosyadaki önceki değerleri korunur.
     if (sourceOptions.extras) withExtras.add(source);
     else {
@@ -482,6 +555,7 @@ async function collectDay(date, options) {
   };
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
   writeFileSync(file, JSON.stringify(out));
+  writeLocked(date, restrictedFound);
   console.log(`${date}: ${Object.keys(zones).length} ülke yazıldı${final ? " (kesinleşti)" : isOver ? "" : " (gün sürüyor)"}`);
   return true;
 }
@@ -536,6 +610,8 @@ function patchDays(count) {
     const gb = zones.GB;
     const demandDue = startOf(date) + DAY_MS + LATE_DEMAND_MS <= Date.now();
     if (gb && demandDue && !gb.demand?.some((v) => v != null)) out.push({ date, sources: ["neso"] });
+    // Parola tanımlıysa ve günün şifreli kısıtlı fiyat dosyası yoksa yalnızca o toplanır.
+    if (locked.password() && !existsSync(lockedFile(date))) out.push({ date, sources: ["kisitli"] });
   }
   return out;
 }
@@ -589,7 +665,9 @@ if (pendingArg > 0) {
   const written = [];
   for (const { date, sources } of patches) {
     console.log(`${date} tamamlanıyor (${sources.join(", ")})...`);
-    if (await collectDay(date, { ...options, sources, patch: true })) written.push(date);
+    if (sources.includes("kisitli")) {
+      if (await collectLockedOnly(date)) written.push(date);
+    } else if (await collectDay(date, { ...options, sources, patch: true })) written.push(date);
   }
   const patchExplicit = args.includes("--patch");
   for (const date of dates) {

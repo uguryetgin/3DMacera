@@ -96,8 +96,8 @@ function toGrid(response, seriesId, startMs, steps, stepMinutes, scale = 1, digi
   return out;
 }
 
-function usable(response, unit, stepMinutes) {
-  if (!String(response.license || "").includes(REQUIRED_LICENSE)) return `lisans ${REQUIRED_LICENSE} değil: "${response.license}"`;
+function usable(response, unit, stepMinutes, { anyLicense = false } = {}) {
+  if (!anyLicense && !String(response.license || "").includes(REQUIRED_LICENSE)) return `lisans ${REQUIRED_LICENSE} değil: "${response.license}"`;
   if (response.unit !== unit) return `beklenmeyen birim: ${response.unit}`;
   if (!response.interval_minutes || response.interval_minutes % stepMinutes !== 0) {
     return `çözünürlük ${response.interval_minutes} dk`;
@@ -189,8 +189,9 @@ export const PUBLISHABLE_PRICE_ZONES = new Set([
 // Fiyat yanıtı yalnızca CC BY 4.0 lisanslıysa kullanılır. Kaynak, birçok bölgenin fiyatını "yalnızca özel
 // ve iç kullanım" koşuluyla verir; bunlar herkese açık bir sitede yayımlanamaz ve burada elenir.
 // Dönüş: { values (EUR/MWh) | null, note, smard: lisans Bundesnetzagentur | SMARD.de kaynaklı mı }
-export function convertPrice(response, startMs, steps, stepMinutes) {
-  const problem = usable(response, "EUR / MWh", stepMinutes);
+// restricted: lisans denetlenmez; yalnızca şifrelenip saklanacak kısıtlı fiyatlar için (scripts/lib/locked.mjs).
+export function convertPrice(response, startMs, steps, stepMinutes, { restricted = false } = {}) {
+  const problem = usable(response, "EUR / MWh", stepMinutes, { anyLicense: restricted });
   if (problem) return { values: null, note: problem };
   const values = toGrid(response, "day_ahead_price", startMs, steps, stepMinutes, 1, 2);
   if (!values.some((v) => v !== null)) return { values: null, note: "fiyat değeri yok" };

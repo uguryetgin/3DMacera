@@ -51,6 +51,7 @@ jobs:
         env:
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+          KISITLI_FIYAT_SIFRESI: ${{ secrets.KISITLI_FIYAT_SIFRESI }}
           INPUT_DATE: ${{ inputs.date }}
           INPUT_SOURCE: ${{ inputs.source }}
           INPUT_EXTRAS: ${{ inputs.extras }}

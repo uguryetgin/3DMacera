@@ -44,14 +44,15 @@ jobs:
         env:
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
+          KISITLI_FIYAT_SIFRESI: ${{ secrets.KISITLI_FIYAT_SIFRESI }}
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for ROUND in 1 2 3 4; do
             node scripts/collect.mjs --finalize=7 --max=1
-            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
-            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
+            # Yalnızca kesinleşmiş gün dosyaları ve onların şifreli kısıtlı fiyat dosyaları kaydedilir
+            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final){console.log(d+f);if(fs.existsSync('public/data/locked/'+f))console.log('public/data/locked/'+f)}}" | xargs -r git add
             if git diff --cached --quiet; then break; fi
             git commit -m "Veri: kesinleşen gün"
             git push || { git pull --rebase && git push; }

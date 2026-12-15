@@ -165,6 +165,26 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 npm run collect -- --source=energinet,neso --patch 2026-12-12   # kesinleşmiş günü bu iki kaynakla tamamlar
 ```
 
+## Kısıtlı (şifreli) fiyatlar
+
+Energy-Charts, yayımlanabilir 15 teklif bölgesi dışındaki gün öncesi fiyatları (İspanya, Portekiz, İtalya'nın diğer
+bölgeleri, Kuzey ve Baltık ülkeleri, Romanya, Bulgaristan, Yunanistan, Hırvatistan, Slovakya, İrlanda) *"yalnızca
+özel ve kurum içi kullanım; harici ya da ticari kullanım yasak"* koşuluyla verir. Bu fiyatlar sitede **açık
+yayımlanmaz**:
+
+- Depo ayarlarında `KISITLI_FIYAT_SIFRESI` gizli değeri tanımlıysa toplayıcı bu fiyatları da çeker, parolayla
+  şifreler (AES-256-GCM, anahtar PBKDF2-SHA256 ile 310.000 turda türetilir) ve yalnızca
+  `public/data/locked/<tarih>.json` olarak yazar. Düz metin hiçbir dosyaya, kayda ya da günlüğe yazılmaz.
+- Sitede fiyat kipinde "🔒 Kısıtlı fiyatlar" düğmesi çıkar; parola girilince veri tarayıcıda çözülür ve harita,
+  ortalamalar, grafikler bu fiyatlarla birlikte gösterilir (etikette 🔒 işaretiyle). Parola sunucuya gönderilmez,
+  yalnızca o sekmenin oturum belleğinde tutulur; "Kilitle" ya da sekmeyi kapatmak siler.
+- Gizli değer tanımlı değilse hiçbir şey değişmez; şifreli dosya üretilmez.
+- **Lisans uyarısı:** Parola yalnızca erişimi sınırlar; veri sağlayıcının "yalnızca özel ve kurum içi kullanım"
+  koşulunu ortadan kaldırmaz. Parolayı paylaşmak ve bu verinin kullanımı, depo sahibinin sorumluluğundadır.
+
+Süren günde fiyatı eksik kalan ülkeler (kaynak bazı bölgeleri gün içinde geç yayımlayabiliyor) her saatlik
+çalışmada yeniden denenir.
+
 ## Veri dosyası biçimi
 
 `public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
