@@ -6,7 +6,10 @@ import { MAP_ROTATE, BASEMAP } from "./config.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const GAP = 2; // bantlar ve ülkeler arasında zemin renginde boşluk (px)
-const LABEL_MIN_AREA = 2200; // bundan küçük ülkelere etiket konmaz (px²)
+// Bundan küçük ülkelere etiket konmaz (px²). Küçük haritada (telefon) eşik harita alanıyla orantılı küçülür;
+// birbirine binen etiketlerden büyük ülkeninki kalır (render içinde).
+const LABEL_MIN_AREA = 2200;
+const LABEL_MIN_SHARE = 0.005;
 
 function node(name, attrs, parent) {
   const element = document.createElementNS(NS, name);
@@ -22,6 +25,7 @@ export function createMap(svg, geo, handlers) {
   let lastView = null;
   let pathFor = null;
   let nightLayers = [];
+  let labelHeight = 22; // dar haritada (telefon) etiket kutusu alçaktır
 
   // Boyut değişince her şeyi yeniden kurar.
   function layout() {
@@ -31,6 +35,7 @@ export function createMap(svg, geo, handlers) {
     zones = [];
     if (width < 50 || height < 50) return;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    labelHeight = width < 600 ? 16 : 22;
 
     // Avrupa merkezli eşit alanlı izdüşüm: kuzey ülkeleri olduğundan büyük görünmez.
     const projection = geoAzimuthalEqualArea()
@@ -89,7 +94,8 @@ export function createMap(svg, geo, handlers) {
 
       const profile = shapeProfile(d, bounds);
       let label = null;
-      if (path.area(feature) >= LABEL_MIN_AREA) {
+      const area = path.area(feature);
+      if (area >= Math.min(LABEL_MIN_AREA, width * height * LABEL_MIN_SHARE)) {
         const group = node("g", { class: "label" }, labelLayer);
         label = {
           group,
@@ -98,7 +104,7 @@ export function createMap(svg, geo, handlers) {
           anchor: profile ? profile.anchor : path.centroid(feature),
         };
       }
-      zones.push({ id, d, bounds, profile, base, bandGroup, hit, label });
+      zones.push({ id, d, bounds, profile, base, bandGroup, hit, label, area });
     }
     if (lastView) render(lastView);
   }
@@ -160,12 +166,23 @@ export function createMap(svg, geo, handlers) {
         text.textContent = view.labelOf(zone.id);
         text.setAttribute("x", anchor[0]);
         text.setAttribute("y", anchor[1]);
-        const w = text.getComputedTextLength() + 12;
+        const w = text.getComputedTextLength() + (labelHeight < 22 ? 8 : 12);
+        const half = labelHeight / 2;
         box.setAttribute("x", anchor[0] - w / 2);
-        box.setAttribute("y", anchor[1] - 11);
+        box.setAttribute("y", anchor[1] - half);
         box.setAttribute("width", w);
-        box.setAttribute("height", 22);
+        box.setAttribute("height", labelHeight);
+        zone.label.rect = { x0: anchor[0] - w / 2, y0: anchor[1] - half, x1: anchor[0] + w / 2, y1: anchor[1] + half };
       }
+    }
+    // Birbirine binen etiketlerden büyük ülkeninki kalır (dar ekranda küçük ülkelerin etiketi gizlenir).
+    const placed = [];
+    for (const zone of [...zones].sort((a, b) => b.area - a.area)) {
+      const rect = zone.label?.rect;
+      if (!rect) continue;
+      const clash = placed.some((p) => rect.x0 < p.x1 + 2 && rect.x1 > p.x0 - 2 && rect.y0 < p.y1 + 2 && rect.y1 > p.y0 - 2);
+      zone.label.group.style.setProperty("display", clash ? "none" : "");
+      if (!clash) placed.push(rect);
     }
     const night = (view.night && pathFor && pathFor(view.night)) || "";
     for (const layer of nightLayers) layer.setAttribute("d", night);

@@ -1012,3 +1012,10 @@ tr.is-missing {
 #map g.is-dim {
   opacity: 0.35;
 }
+
+/* Dar ekranda harita etiketleri biraz küçük */
+@media (max-width: 600px) {
+  .label text {
+    font-size: 11px;
+  }
+}
