@@ -19,10 +19,9 @@ yatay renk bantlarıyla boyanır.
 - Sağ panelde dört grafik: gün içi üretim, talep ve üretim, rüzgâr/güneş için gerçekleşen ve gün öncesi
   tahmin, planlanan net sınır ötesi ticaret (komşulara göre dökümüyle). Grafiğe tıklayınca o an seçilir;
   her grafiğin tablo karşılığı vardır.
-- Fiyat kipi: haritanın üstündeki "Üretim | Fiyat" düğmesiyle harita yerine ülkelerin gün öncesi fiyata göre
-  sıralı listesi gelir: bayrak, ad, fiyat sınıfının rengiyle boyalı çubuk ve "145 €" gibi değer (€/MWh). En üstte
-  Türkiye dahil ve hariç ağırlıklı ortalama, altta fiyatı yayımlanamayan ülkeler yazar. Satıra tıklamak ülkeyi
-  seçer. Panelde gün içi fiyat grafiği vardır; Türkiye için TL karşılığı da gösterilir.
+- Fiyat kipi: haritanın üstündeki "Üretim | Fiyat" düğmesiyle ülkeler gün öncesi piyasa fiyatına göre boyanır:
+  ucuzdan pahalıya yeşil → sarı → turuncu → kırmızı → bordo (altı sınıf; sınır değerleri açıklamada). Etikette
+  "145 €" gibi €/MWh fiyatı yazar. Panelde gün içi fiyat grafiği vardır; Türkiye için TL karşılığı da gösterilir.
 - Gün özeti çizelgesi (haritanın altında): fiyat, ülkeler arası fiyat farkı, rüzgâr, güneş, talep ve sınır akışı
   şeritleri; her şeritte gün içi çizgi ve olay kutuları. Her şeritte en çok bir tepe (▲) ve bir dip (▼) kutusu
   vardır: günün en yüksek ve en düşük anı; kutu, değerin bu uca yakın kaldığı (günün değer aralığının yüzde 5'i
