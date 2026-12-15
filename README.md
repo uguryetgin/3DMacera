@@ -77,6 +77,17 @@ kesinleşince ve elle çalışır:
 3. Siteyi derler ve GitHub Pages'e yayımlar.
 4. Kesinleştirilecek gün varsa "Geçmiş günleri kesinleştir" iş akışını başlatır. GitHub zamanlanmış
    çalışmaları geciktirebildiği ya da atlayabildiği için, günlerin kaydedilmesi zamanlamaya bağlı kalmaz.
+5. "Saatlik tetikleyici" yürümüyorsa onu yeniden başlatır.
+
+Süren günün dosyası, ülkelerin en az yarısının üretim verisi gelene kadar yazılmaz; gece yarısından sonraki
+ilk saatlerde site bir önceki günü gösterir.
+
+**`.github/workflows/heartbeat.yml`** ("Saatlik tetikleyici"): GitHub bu depoda zamanlanmış çalışmaları
+başlatmadığı için (Aralık 2026'da gözlendi) saatlik güncellemeyi bu iş akışı sağlar. Yaklaşık 55 dakika bekler,
+"Güncelle ve yayımla"yı başlatır ve kendini yeniden başlatır. Açık depoda GitHub Actions ücretsizdir; bekleyiş
+süresince bir GitHub sunucusu meşgul olur. Durdurmak için Actions sekmesinden iş akışı devre dışı bırakılır.
+
+Bütün iş akışları, sırada beklemiş olsalar bile, başladıkları andaki en güncel `main` dalını alır.
 
 **`.github/workflows/finalize.yml`** ("Geçmiş günleri kesinleştir") saatte bir çalışır. Son 7 günden bitmiş
 olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olarak toplar ve her birini ayrı ayrı depoya
@@ -106,6 +117,7 @@ kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başla
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
 | `.github/workflows/finalize.yml` | Biten günleri kesinleştirip depoya kaydeder |
+| `.github/workflows/heartbeat.yml` | Saatlik tetikleyici (zamanlama yerine) |
 
 ## Türkiye verisi (EPİAŞ)
 
