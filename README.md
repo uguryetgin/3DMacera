@@ -100,9 +100,13 @@ kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başla
 
 Kesinleşmiş günde sonradan yayımlanan veri de eklenir: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
 ülkelerin talebi ya da üretimi gün kesinleştiğinde henüz eksik olabilir. Gün bittikten **14–17, 26–29 ve 50–53
-saat** sonra, talebi ya da üretimi tam olmayan ülkeler kaynaklarından yeniden istenir ve **yalnızca eksik adımlar**
-doldurulur; var olan hiçbir değer değişmez, gün kesin kalır (`meta.toppedUpAt`). Bu aralıklar dışında denenmez;
-böylece kaynakta hiç gelmeyen boşluklar için her saat boşuna çalışılmaz. Elle de yapılabilir:
+saat** sonra, talebi ya da üretimi tam olmayan ülkeler yalnızca kendi kaynaklarından yeniden istenir. Yeni adım
+geldiyse ve kaynak o ülkenin dosyada değeri olan her adımını da veriyorsa, ülkenin talebi ve üretimi kaynağın
+güncel hâliyle değiştirilir; kaynaklar ilk yayımladıkları değeri sonradan düzeltebiliyor (14 Aralık'ta İsviçre'nin
+talebi ilk yayımda iki kat yüksekti). Kaynak daha azını veriyorsa yalnızca boş adımlar doldurulur. Dosyadaki veri
+hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`). Yeni adım
+gelmezse dosya yazılmaz. Bu aralıklar dışında denenmez; böylece kaynakta hiç gelmeyen boşluklar (ör. İrlanda)
+için her saat boşuna çalışılmaz. Elle de yapılabilir (`--source=` ile yalnızca belirli kaynaklar):
 
 ```bash
 npm run collect -- --topup 2026-12-14   # kesinleşmiş günün eksik adımlarını kaynaklardan tamamlar
