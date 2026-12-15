@@ -1029,35 +1029,3 @@ tr.is-missing {
   font-size: 12px;
   font-weight: 600;
 }
-
-/* Kısıtlı (şifreli) fiyat denetimi */
-.lock-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 8px 16px 12px;
-  font-size: 13px;
-}
-.lock-box[hidden] {
-  display: none;
-}
-.lock-form {
-  display: flex;
-  gap: 6px;
-}
-.lock-form[hidden] {
-  display: none;
-}
-.lock-form input {
-  width: 160px;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--page);
-  color: var(--ink);
-  font: inherit;
-}
-.lock-status {
-  color: var(--ink-2);
-}
