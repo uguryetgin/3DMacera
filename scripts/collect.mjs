@@ -118,31 +118,44 @@ const annotate = (level, message) => {
 // Hız sınırı uç nokta başına ayrıdır; her uç nokta için son istek zamanı tutulur.
 // Dönüş: { body } | { missing: true } (kaynakta veri yok) | { error }
 const lastRequestAt = {};
+// Servisin tamamı arızalıyken aynı hatayı her ülke için dakikalarca tekrarlama.
+// Bir sonraki saatlik çalışmada sayaç sıfırdan başlar. Diğer kaynaklar bağımsızdır.
+let failures = 0, unavailable = false;
 async function request(endpoint, query) {
   const url = `${API}/${endpoint}?${query}`;
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (unavailable) return { error: "servis beklemede" };
     const wait = (lastRequestAt[endpoint] || 0) + SPACING_MS - Date.now();
     if (wait > 0) await sleep(wait);
+    if (unavailable) return { error: "servis beklemede" };
     lastRequestAt[endpoint] = Date.now();
     try {
-      const response = await fetch(url, { headers: { accept: "application/json" } });
+      const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(25000) });
       if (response.status === 429) {
-        const retryAfter = Number(response.headers.get("retry-after")) || 60;
-        console.log(`    ${endpoint}: hız sınırı, ${retryAfter} sn bekleniyor`);
-        await sleep((retryAfter + 1) * 1000);
+        const delay = response.headers.get("retry-after");
+        const seconds = delay && /^\d+$/.test(delay) ? Number(delay)
+          : delay && Number.isFinite(Date.parse(delay)) ? Math.ceil((Date.parse(delay) - Date.now()) / 1000) : 60;
+        if (attempt === 3 || seconds > 120) {
+          unavailable = true;
+          return { error: "HTTP 429, sonraki çalışma beklenecek" };
+        }
+        lastRequestAt[endpoint] += Math.max(0, (seconds + 1) * 1000 - SPACING_MS);
         continue;
       }
-      // 404: kaynak o gün için bu veriyi (henüz) yayımlamamış.
-      if (response.status === 404) return { missing: true };
       if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
+      if (response.status === 404) { failures = 0; return { missing: true }; }
       if (!response.ok) return { error: `HTTP ${response.status}` };
-      return { body: await response.json() };
+      const body = await response.json();
+      failures = 0;
+      return { body };
     } catch (error) {
-      if (attempt === 5) return { error: error.message };
-      await sleep(attempt * 5000);
+      if (++failures >= 3) {
+        unavailable = true;
+        return { error: `${error.message}, art arda üç hata, sonraki çalışmada yeniden denenecek` };
+      }
+      if (attempt === 3) return { error: error.message };
     }
   }
-  return { error: "hız sınırı aşılamadı" };
 }
 
 // priceRetry: tahmin ve ticaret istenmediğinde yalnızca fiyatı yeniden denenecek ülkeler (Set) ya da null.
@@ -154,12 +167,15 @@ async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry 
   mkdirSync(cacheDir, { recursive: true });
   const problems = [];
 
+  let incomplete = false;
   // Tamamlanmış günün ham yanıtı (ya da "veri yok" bilgisi) saklanır; yeniden çalıştırmada API'ye gidilmez.
   async function load(name, endpoint, query) {
     const file = new URL(`${name}.json`, cacheDir);
     if (!refresh && existsSync(file)) return JSON.parse(readFileSync(file));
     const result = await request(endpoint, `${query}&${range}`);
     if (result.error) {
+      incomplete = true;
+      if (result.error === "servis beklemede") return null;
       problems.push(`${name}: alınamadı (${result.error})`);
       return null;
     }
@@ -257,7 +273,7 @@ async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry 
   }
   if (extras) await Promise.all([forecasts(), trades(), prices()]);
   else if (priceRetry?.size) await prices(priceRetry);
-  return { zones, problems, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
+  return { zones, problems, incomplete, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -532,6 +548,7 @@ async function collectDay(date, options) {
   const problems = [];
   const foreignPrices = {};
   let updated = 0;
+  let europeReady = false;
   for (const source of options.sources) {
     const sourceOptions = { ...options, extras: wantsExtras(source) };
     // Tahmin ve ticaret yeniden istenmiyorsa, fiyatı eksik kalan ülkelerin fiyatı yine de denenir.
@@ -548,28 +565,31 @@ async function collectDay(date, options) {
       problems.push(`${source}: hiç ülke verisi alınamadı; dosyadaki önceki veri korundu`);
       continue;
     }
-    // Ülkenin fiyatı başka kaynaktan geliyorsa (ör. Danimarka) üretim yenilenirken fiyat korunur.
-    const keptPrices = {};
-    for (const zone of Object.keys(zones)) {
-      if (ownerOf(zone) !== source) continue;
-      if (zones[zone].price) keptPrices[zone] = zones[zone].price;
-      delete zones[zone];
-    }
-    Object.assign(zones, result.zones);
-    for (const [zone, price] of Object.entries(keptPrices)) if (zones[zone] && !zones[zone].price) zones[zone].price = price;
-    Object.assign(foreignPrices, result.foreignPrices || {});
-    // Tahmin ve ticaret bu çalıştırmada istenmediyse dosyadaki önceki değerleri korunur.
-    if (sourceOptions.extras) withExtras.add(source);
-    else {
-      for (const zone of covered) {
-        const before = previous?.zones?.[zone];
-        for (const key of ["forecast", "forecastType", "trade", "price"]) if (before?.[key] && !zones[zone][key]) zones[zone][key] = before[key];
+    // Kısmi yanıtta eksilen ülke veya adım silinmez. Yeni ölçülen sıfır da bir değerdir.
+    for (const zone of covered) {
+      const fresh = result.zones[zone], before = zones[zone];
+      if (before) {
+        fillMissing(fresh.demand, before.demand);
+        if (fresh.generation) fillGeneration(fresh.generation, before.generation);
+        for (const key of ["price", "trade", "forecast", "forecastType"]) {
+          if (before[key] && !fresh[key]) fresh[key] = before[key];
+        }
+        for (const key of ["eur", "try"]) fillMissing(fresh.price?.[key], before.price?.[key]);
+        fillMissing(fresh.trade?.net, before.trade?.net);
       }
+      zones[zone] = fresh;
     }
-    attribution.set(source, { ...ATTRIBUTION[source], zones: covered });
+    if (source === "energy-charts") {
+      const n = covered.filter((zone) => result.zones[zone].generation?.[sourceIds[0]]?.some(Number.isFinite)).length;
+      europeReady = !result.incomplete && n >= Math.ceil((Object.keys(ZONES).length - NOT_COVERED.size) / 2);
+    }
+    Object.assign(foreignPrices, result.foreignPrices || {});
+    if (sourceOptions.extras) withExtras.add(source);
+    const credited = [...new Set([...(attribution.get(source)?.zones || []), ...covered])].sort();
+    attribution.set(source, { ...ATTRIBUTION[source], zones: credited });
     // Yalnızca fiyatı yeniden denenen çalışmada liste o ülkelerden ibarettir; önceki atıf listesiyle birleştirilir.
     for (const [extra, list] of Object.entries(result.alsoCredit || {})) {
-      const zones = sourceOptions.extras ? list : [...new Set([...(attribution.get(extra)?.zones || []), ...list])].sort();
+      const zones = [...new Set([...(attribution.get(extra)?.zones || []), ...list])].sort();
       attribution.set(extra, { ...ATTRIBUTION[extra], zones });
     }
     updated++;
@@ -578,6 +598,7 @@ async function collectDay(date, options) {
   for (const [zone, price] of Object.entries(foreignPrices)) {
     const nulls = () => new Array(STEPS).fill(null);
     zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
+    fillMissing(price.eur, zones[zone].price?.eur);
     zones[zone].price = price;
   }
   for (const problem of problems) {
@@ -593,10 +614,10 @@ async function collectDay(date, options) {
   // sonraki ilk saatlerde yalnızca hızlı yayımlayan birkaç kaynak veri verir; dosya o hâliyle yayımlansa
   // site yeni günü neredeyse boş bir haritayla açardı. Bu sürede site bir önceki günü gösterir.
   const withGeneration = Object.values(zones).filter((zone) => zone.generation?.[sourceIds[0]]?.some((v) => v !== null)).length;
-  const needed = isOver ? 1 : Math.ceil(Object.keys(ZONES).length / 2);
+  const needed = isOver && !options.live && !options.finalize ? 1 : Math.ceil(Object.keys(ZONES).length / 2);
   if (withGeneration < needed) {
     // Önceki çalışmadan kalan (yayından devralınan) yetersiz dosya da kaldırılır, yoksa yayımlanırdı.
-    if (!isOver && existsSync(file)) unlinkSync(file);
+    if (!isOver && existsSync(file) && !previous?.meta.final) unlinkSync(file);
     console.log(`${date}: henüz yeterli veri yok (${withGeneration}/${Object.keys(ZONES).length} ülke), dosya yazılmadı`);
     return false;
   }
@@ -605,7 +626,12 @@ async function collectDay(date, options) {
   // anda alınamadıysa gün yine kesinleşir; aksi halde her saat baştan toplanırdı.
   // Kesinleşmiş gün yalnızca yeni ya da geç gelen kaynaklarla tamamlanıyorsa (options.patch) kesin kalır.
   const alreadyFinal = previous?.meta.final === true && ((previous.meta.version || 1) >= DATA_VERSION || options.patch === true);
-  const final = settled && (withExtras.has("energy-charts") || alreadyFinal);
+  const final = settled && ((!options.live && europeReady && withExtras.has("energy-charts")) || alreadyFinal);
+  if (options.finalize && !final) {
+    console.log(`${date}: Avrupa yanıtı eksik, önceki dosya korundu`);
+    return false;
+  }
+  if (options.live && !europeReady) annotate("warning", `${date}: Avrupa kaynağı eksik, geçici veri korundu`);
 
   const out = {
     meta: {
@@ -707,6 +733,7 @@ if (!["on", "off", "auto"].includes(extrasArg)) {
   process.exit(1);
 }
 const options = {
+  live, finalize: finalize > 0,
   refresh: args.includes("--refresh"),
   extras: extrasArg,
   sources: requestedSources,
@@ -714,7 +741,7 @@ const options = {
 const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
 // Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir (Energy-Charts'ta ülke başına
 // 31 sn), birkaç dakikayı geçmez.
-const patches = finalize > 0 ? patchDays(finalize) : [];
+const patches = finalize > 0 && !pending.length ? patchDays(finalize) : [];
 const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);
 const yesterdayOpen = !(existsSync(dayFile(yesterdayDate)) && JSON.parse(readFileSync(dayFile(yesterdayDate))).meta.final);
@@ -769,6 +796,10 @@ if (pendingArg > 0) {
   for (const date of dates) {
     console.log(`${date} toplanıyor...`);
     if (await collectDay(date, { ...options, patch: patchExplicit && explicit.includes(date) })) written.push(date);
+    else if (pending.includes(date)) {
+      annotate("error", `${date} kesinleştirilemedi. Sonraki zamanlanmış çalışmada tekrar denenecek.`);
+      process.exitCode = 1;
+    }
   }
   updateIndex();
   // Açıkça istenen günlerin hiçbiri yazılamadıysa bu bir hatadır (ör. kimlik bilgisi eksik).
