@@ -60,3 +60,35 @@ test("Eski günün işaretleri korunur, tam kesinti tekrar üretim sayılmaz",()
  assert.equal(nl.nuclear[36],0);
  assert.deepEqual(reconcile(structuredClone(out),true),out);
 });
+
+import {splitDanishGeneration, restoreDanishGeneration} from "./lib/dk-hours.mjs";
+function denmark() {
+  return {meta:{date:"2026-12-23",generationPolicy:3,attribution:[{id:"energinet"}]},
+    zones:{DK:{generation:Object.fromEntries(fields.map(k=>[k,Array(96).fill(k==="other" ? 1350 : null)]))}}};
+}
+test("Saatlik yakıtı bir kez ayırır, önceki toplamı saklar ve ilk yayının hidroelektrik sıfırını kullanmaz",()=>{
+  const day=denmark(), original=structuredClone(day);
+  reconcile(day);
+  const first=structuredClone(day);
+  const gen=day.zones.DK.generation;
+  assert.equal(Object.keys(day.meta.dkSaat).length,24);
+  assert.ok(gen.hydro.every(v=>v==null));
+  assert.ok(gen.coal.every(Number.isFinite) && gen.gas.every(Number.isFinite));
+  assert.deepEqual(reconcile(day),first);
+  restoreDanishGeneration(day);
+  assert.deepEqual(day,original);
+});
+test("Bağımsız değer, örnek gün ve değişmiş saat korunur",()=>{
+  const day=denmark(), gen=day.zones.DK.generation;
+  gen.gas[1]=47;
+  gen.hydro[7]=1;
+  splitDanishGeneration(day);
+  assert.equal(gen.other[0],1350);
+  assert.equal(gen.hydro[7],1);
+  gen.coal[13]=-1;
+  assert.throws(()=>restoreDanishGeneration(day));
+  const sample=denmark();
+  sample.meta.sample=true;
+  splitDanishGeneration(sample);
+  assert.equal(sample.meta.dkSaat,undefined);
+});

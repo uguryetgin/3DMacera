@@ -9,3 +9,19 @@ Sıfır, kaynağın sayısal değeri olabilir. Yayımlanmayan üretim türleri J
 İrlanda güneş üretimi için [EirGrid Group](https://www.smartgriddashboard.com/roi/solar/) verisinin ROI SOLAR_ACTUAL alanı kullanıldı. Supported by EirGrid Group Data. Eksi bildirilen değerler yeni üretim olarak eklenmedi. [Açık veri lisansı](https://www.smartgriddashboard.com/open-data-license/).
 
 Kontrol için `node --test scripts/*.test.mjs` ve `npm run build` çalıştırılır.
+
+## Danimarka, 4–23 Aralık 2026
+
+[GenerationProdTypeExchange](https://www.energidataservice.dk/tso-electricity/GenerationProdTypeExchange) ve
+[ProductionConsumptionSettlement](https://www.energidataservice.dk/tso-electricity/ProductionConsumptionSettlement)
+verileri Energinet (www.energidataservice.dk) tarafından [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ile sunuluyor.
+25 Aralık 2026 tarihli kesit yalnız üretimi kapsar. İki bölgenin (DK1 ve DK2) aynı saatte ve aynı sürümdeki değerlerini topladık.
+
+`dk-hours.json` her TSİ gününde 24 satır içerir. Alanlar sırasıyla yayın aşaması, taş kömürü, doğal gaz, diğer üretim
+(biyokütle, biyogaz, petrol, atık), hidroelektrik ve hidroelektriğin yayın aşamasıdır. Saatlik ortalama MW dört zaman
+diliminde aynı gösterilir. İlk yayındaki hidroelektrik sıfırları uzlaştırma verisi gelene kadar boştur.
+İlk ve ön yayınlar değişebilir. Günün tamamlanmış olması yakıt kırılımının kesinleştiği anlamına gelmez.
+
+`meta.dkSaat` uygulanan saatleri, `meta.dkOnce` ise önceki termik toplamı saklar. Böylece kömür ve gaz yeniden
+toplama girmez. Talep, rüzgâr, güneş ve sınır akışları ilk kaynaktaki çözünürlükte kalır. Saatlik yakıt tahminleri
+ile beş dakikalık ölçümler farklı yayınlardan geldiği için üretim toplamı ve net ithalatın toplamı talepten farklı olabilir.

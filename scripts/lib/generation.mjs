@@ -1,3 +1,4 @@
+import { splitDanishGeneration, restoreDanishGeneration } from "./dk-hours.mjs";
 // Karışımda bulunmayan bir kalem ölçülen sıfır değildir.
 // Kurulu güç kararı yalnız incelenen döneme uygulanır.
 const noCapacity = {
@@ -33,6 +34,7 @@ export function fillGeneration(target, fresh) {
 // devralınan 23 Aralık ara dosyası da aynı kuraldan bir kez geçer.
 export function reconcile(day, legacy = false) {
   const { meta, zones } = day;
+  splitDanishGeneration(day);
   if (meta.sample || meta.generationPolicy >= 3) return day;
   const previous = meta.generationPolicy === 2;
   // Bilinen kesinti aralıkları. Yeni bir ölçüm eski örüntüyü bozduğunda korunur.
@@ -105,6 +107,7 @@ export function reconcile(day, legacy = false) {
 
 // İşaretli değerler gerçek verinin gelmesini engellemesin.
 export function unmark(day) {
+  restoreDanishGeneration(day);
   for (const [pair, indices] of Object.entries(day?.meta?.capacityZeros || {})) {
     const [c, fuel] = pair.split(".");
     const row = day.zones[c]?.generation?.[fuel];
