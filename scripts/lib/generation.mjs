@@ -1,8 +1,8 @@
 // Karışımda bulunmayan bir kalem ölçülen sıfır değildir.
 // Kurulu güç kararı yalnız incelenen döneme uygulanır.
 const noCapacity = {
-  nuclear: "AT DE DK EE GR HR IE IT LT LV NO PL PT".split(" "),
-  coal: ["CH", "LT", "LV"],
+  nuclear: "AT DE DK EE GR HR IE IT LT LV NO PL PT TR".split(" "),
+  coal: ["CH", "LT", "LV", "PT"],
 };
 // Tarih ve indis listesi yalnız hatalı eski dönüştürücünün çıktısı içindir.
 import corrections from "./generation-review.json" with { type: "json" };
@@ -33,8 +33,32 @@ export function fillGeneration(target, fresh) {
 // devralınan 23 Aralık ara dosyası da aynı kuraldan bir kez geçer.
 export function reconcile(day, legacy = false) {
   const { meta, zones } = day;
-  if (meta.sample || meta.generationPolicy >= 2) return day;
-  const review = legacy && corrections[meta.date];
+  if (meta.sample || meta.generationPolicy >= 3) return day;
+  const previous = meta.generationPolicy === 2;
+  // Bilinen kesinti aralıkları. Yeni bir ölçüm eski örüntüyü bozduğunda korunur.
+  const cut = { "2026-12-08":[37], "2026-12-18":[65,66,67,68,69,70] };
+  const nl = zones.NL?.generation;
+  for (const i of cut[meta.date] ?? []) {
+    const fuels = ["hydro", "gas", "coal", "wind", "solar", "nuclear", "other"];
+    if (fuels.every(k => nl?.[k]?.[i] === 0)) for (const k of fuels) nl[k][i] = null;
+  }
+  if (meta.date === "2026-12-16") {
+    const row = zones.ES?.generation?.nuclear;
+    if (row?.[61] === 6108 && row[62] === 0 && row[63] === 6108) row[62] = null;
+    const hr = zones.HR;
+    if (hr?.generation?.gas?.[50] === 0 && hr.demand?.[50] === 1266) {
+      hr.generation.gas[50] = null;
+      hr.demand[50] = null;
+    }
+  }
+  const it = zones.IT?.demand;
+  if (meta.date === "2026-12-14" && it?.[93] === 10597 && it[94] === 6281) it[93] = it[94] = null;
+  const si = zones.SI?.demand;
+  if (meta.date === "2026-12-17" && [60,61,62,63].every(i => si?.[i] === 0)) si.fill(null,60,64);
+  const at = zones.AT?.generation;
+  if (meta.date === "2026-12-20" && at?.gas?.[94] === 0 && at.hydro?.[94] === 0)
+    at.hydro[94] = at.gas[94] = null;
+  const review = legacy && !previous && corrections[meta.date];
   if (review) {
     for (const [pair, steps] of Object.entries(review.fields)) {
       const [c, fuel] = pair.split(".");
@@ -57,16 +81,17 @@ export function reconcile(day, legacy = false) {
       });
     }
   }
-  meta.generationPolicy = 2;
-  const marked = {};
+  meta.generationPolicy = 3;
+  const marked = { ...meta.capacityZeros };
   if (meta.date >= "2026-11-24" && meta.date <= "2026-12-23") {
     for (const [fuel, countries] of Object.entries(noCapacity)) for (const c of countries) {
+      if (previous && !(c === "PT" && fuel === "coal" || c === "TR" && fuel === "nuclear")) continue;
       const gen = zones[c]?.generation;
       const row = gen?.[fuel];
       if (!row || row.some(v => v != null && v !== 0)) continue;
       const steps = [];
       for (let i = 0; i < row.length; i++) {
-        if (!legacy && row[i] != null) continue;
+        if (row[i] != null && (!legacy || (previous && c !== "TR"))) continue;
         if (row[i] == null && !Object.values(gen).some(s => Number.isFinite(s?.[i]))) continue;
         row[i] = 0;
         steps.push(i);

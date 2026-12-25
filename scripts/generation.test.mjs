@@ -41,3 +41,22 @@ test("Energinet termik üretimi bir kez sayar, iki bölge ve üç dilim gerekir"
  assert.equal(gen.other[0],24);
  assert.equal(convert(rows.slice(1),fields,start,1,15).zone,null);
 });
+
+import {convertGeneration} from "./lib/epias.mjs";
+test("EPİAŞ tür vermezse boş, bildirdiği 0 ve pozitif ölçüm korunur", () => {
+ const h = h => "2026-12-08T0"+h+":00:00+03:00";
+ const items = [{date:h(0),naturalGas:2},{date:h(1),naturalGas:1,nuclear:0},{date:h(2),naturalGas:1,nuclear:8}];
+ const z = convertGeneration(items, ["nuclear","gas"],Date.parse(h(0)),3,60);
+ assert.deepEqual(z.generation.nuclear,[null,0,8]);
+ assert.deepEqual(z.generation.gas,[2,1,1]);
+});
+test("Eski günün işaretleri korunur, tam kesinti tekrar üretim sayılmaz",()=>{
+ const nl=Object.fromEntries(fields.map(k=>[k,Array(96).fill(0)]));
+ const day={meta:{date:"2026-12-08",generationPolicy:2,capacityZeros:{"AT.nuclear":[0]}},
+   zones:{NL:{generation:nl},PT:{generation:{coal:[null],gas:[3]}},TR:{generation:{nuclear:[0],gas:[3]}}}};
+ const out=reconcile(day,true);
+ assert.deepEqual(out.meta.capacityZeros,{"PT.coal":[0],"TR.nuclear":[0],"AT.nuclear":[0]});
+ assert.equal(nl.nuclear[37],null);
+ assert.equal(nl.nuclear[36],0);
+ assert.deepEqual(reconcile(structuredClone(out),true),out);
+});

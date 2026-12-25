@@ -119,9 +119,13 @@ export function convertGeneration(items, sourceIds, startMs, steps, stepMinutes)
     }
   }
   const sumFor = (sourceId) => (item) => {
-    let sum = 0;
-    for (const [field, target] of classOf) if (target === sourceId) sum += Math.max(0, item[field] ?? 0);
-    return sum;
+    let sum = 0, count = 0;
+    for (const [field, target] of classOf) {
+      if (target !== sourceId || !Number.isFinite(item[field])) continue;
+      sum += Math.max(0, item[field]);
+      count++;
+    }
+    return count ? sum : null;
   };
   const generation = {};
   let resolutionMinutes = 60;
@@ -130,7 +134,7 @@ export function convertGeneration(items, sourceIds, startMs, steps, stepMinutes)
     generation[sourceId] = grid.values;
     resolutionMinutes = grid.resolutionMinutes;
   }
-  if (!anyValue(generation[sourceIds[0]])) return { generation: null, resolutionMinutes, notes: [...notes, "üretim kaydı yok"] };
+  if (!sourceIds.some(id => anyValue(generation[id]))) return { generation: null, resolutionMinutes, notes: [...notes, "üretim kaydı yok"] };
   // Denetim: sınıfların toplamı, servisin verdiği toplamla (uluslararası kalem hariç) uyuşmalı.
   let off = 0;
   for (const item of items) {
