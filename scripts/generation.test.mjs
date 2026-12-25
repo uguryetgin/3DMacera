@@ -1,0 +1,43 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {convertPublicPower} from "./lib/energy-charts.mjs";
+import {reconcile, fillGeneration, generationSteps} from "./lib/generation.mjs";
+const fields = ["hydro", "wind", "gas", "coal", "nuclear", "solar", "other"];
+test("Yayımlanmayan grup boş, açık sıfır geçerli ve eksik bileşen kısmi toplam yaratmaz",()=>{
+ const j={license:"CC BY 4.0",unit:"MW",interval_minutes:15,
+ series:["wind_onshore","wind_offshore","fossil_gas"].map(id=>({id})),
+ data:[{timestamp:"2026-12-06T00:00Z",values:{wind_onshore:0,wind_offshore:0,fossil_gas:10}},
+ {timestamp:"2026-12-06T00:15Z",values:{wind_onshore:5,fossil_gas:0}}]};
+ const {zone}=convertPublicPower(j,fields,Date.parse(j.data[0].timestamp),2,15);
+ assert.equal(generationSteps(zone.generation),2);
+ assert.deepEqual(zone.generation.wind,[0,null]);
+ assert.deepEqual(zone.generation.coal,[null,null]);
+ assert.deepEqual(zone.generation.gas,[10,0]);
+});
+test("Mevcut veriye ve sıfıra dokunmadan yalnız boş yakıtı tamamlar",()=>{
+ const a={gas:[null,0,3], wind:[1,1,1]}, b={gas:[2,8,9]};
+ assert.equal(fillGeneration(a,b),1);
+ assert.equal(fillGeneration(a,b),0);
+ assert.deepEqual(a.gas,[2,0,3]);
+});
+test("Yalnız eski yayın temizlenir ve işaretli sıfırlar tekrarlanmaz",()=>{
+ const sample={meta:{date:"2026-12-05"},zones:{BE:{generation:{coal:[0,8]}},AT:{generation:{gas:[3,5],nuclear:[0,null]}}}};
+ const day=reconcile(structuredClone(sample),true);
+ assert.deepEqual(day.zones.BE.generation.coal,[null,8]);
+ assert.deepEqual(reconcile(sample).zones.BE.generation.coal,[0,8]);
+ assert.deepEqual(day.meta.capacityZeros["AT.nuclear"],[0,1]);
+ assert.deepEqual(reconcile(structuredClone(day),true),day);
+});
+import {convert} from "./lib/energinet.mjs";
+test("Energinet termik üretimi bir kez sayar, iki bölge ve üç dilim gerekir",()=>{
+ const rows = [0,5,10].flatMap(m=>["DK1","DK2"].map(PriceArea=>({
+   PriceArea,Minutes5UTC:"2026-12-03T00:"+String(m).padStart(2,"0")+":00",
+   OffshoreWindPower:2,OnshoreWindPower:3,SolarPower:0,ProductionGe100MW:5,ProductionLt100MW:7})));
+ const start=Date.parse("2026-12-03T00:00Z");
+ const gen=convert([...rows,rows[0]],fields,start,1,15).zone.generation;
+ assert.equal(gen.gas[0],null);
+ assert.equal(gen.coal[0],null);
+ assert.equal(gen.solar[0],0);
+ assert.equal(gen.other[0],24);
+ assert.equal(convert(rows.slice(1),fields,start,1,15).zone,null);
+});

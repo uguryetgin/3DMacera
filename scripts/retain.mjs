@@ -1,5 +1,6 @@
 // Kesinleşmeyen bir gün, gece yarısında "dün" kapsamından çıktığında da yayında kalmalı.
 // Yalnız aynı projenin zaten yayımladığı veriler. Depodaki günler daima öncelikli.
+import { reconcile } from "./lib/generation.mjs";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { ZONES } from "../src/config.js";
 const base = "https://uguryetgin.github.io/3DMacera/data/";
@@ -28,6 +29,6 @@ for (let back = 0; back <= 7; back++) {
         !allowed.has(c) || (["BG","GR","RO"].includes(c) && z.price) ||
         !Array.isArray(z.demand) || z.demand.length !== 96)) throw new Error(`${date} devralınamadı`);
   if (back && !meta.final) meta.partial = false; // gün bitti, kesinleşme bekleniyor
-  writeFileSync(file, JSON.stringify(day), { flag: "wx" });
+  writeFileSync(file, JSON.stringify(reconcile(day, true)), { flag: "wx" });
   console.log(`${date} devralındı, ${Object.keys(zones).length} ülke`);
 }

@@ -42,6 +42,9 @@ export function convert(records, sourceIds, startMs, steps, stepMinutes) {
     if (!Number.isFinite(ms) || !AREAS.includes(record.PriceArea)) continue;
     let slice = slices.get(ms);
     if (!slice) slices.set(ms, (slice = { areas: new Set(), wind: 0, solar: 0, other: 0, partners: {} }));
+    if (slice.areas.has(record.PriceArea)) continue;
+    if (![record.OffshoreWindPower, record.OnshoreWindPower, record.SolarPower,
+          record.ProductionGe100MW, record.ProductionLt100MW].every(Number.isFinite)) continue;
     slice.areas.add(record.PriceArea);
     // Gece güneşte görülen küçük eksi ölçümler sıfır sayılır.
     slice.wind += Math.max(0, num(record.OffshoreWindPower)) + Math.max(0, num(record.OnshoreWindPower));
@@ -74,10 +77,10 @@ export function convert(records, sourceIds, startMs, steps, stepMinutes) {
   const net = new Array(steps).fill(null);
   const partners = Object.fromEntries([...new Set(Object.values(PARTNERS))].map((code) => [code, new Array(steps).fill(null)]));
   sums.forEach((sum, i) => {
-    if (!sum.count) return;
+    if (sum.count !== stepMinutes / 5) return;
     const values = { wind: mean(sum, "wind"), solar: mean(sum, "solar"), other: mean(sum, "other") };
     // Hidro, gaz, kömür ve nükleer bu veri setinde ayrı verilmez: termik üretim "Diğer"dedir, nükleer yoktur.
-    for (const id of sourceIds) generation[id][i] = values[id] ?? 0;
+    for (const id of sourceIds) generation[id][i] = values[id] ?? null;
     let exchange = 0;
     for (const [partner, value] of Object.entries(sum.partners)) {
       partners[partner][i] = Math.round(value / sum.count);

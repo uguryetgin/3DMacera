@@ -23,10 +23,11 @@
 //   --patch          belirtilen kesinleşmiş günleri yalnızca --source kaynaklarıyla tamamlar, gün kesin kalır
 //                    (ör. --source=energinet,neso --patch 2026-12-12)
 //   --topup          belirtilen kesinleşmiş günlerin eksik talep ve üretimini kaynaklardan tamamlar; kaynak
-//                    ülkenin bütün gününü veriyorsa güncel değerleri kullanılır, veri kaybolmaz, gün kesin kalır
+//                    yalnız boş hücreler değişir, gün kesin kalır
 //                    (ör. --topup 2026-12-14; --source= ile yalnızca belirli kaynaklar)
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
+import { reconcile, unmark, generationSteps, fillGeneration } from "./lib/generation.mjs";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
 import {
@@ -368,7 +369,7 @@ async function collectEnerginet(date, startMs) {
   const { zone, notes } = energinet.convert(result.body.records || [], sourceIds, startMs, STEPS, STEP_MINUTES);
   const problems = notes.map((note) => `DK: ${note}`);
   if (!zone) return { zones: {}, problems };
-  const summary = `DK üretim ${filledSteps(zone.generation[sourceIds[0]])}/${STEPS} adım, talep ${filledSteps(zone.demand)}/${STEPS}, ticaret gerçekleşen`;
+  const summary = `DK üretim ${generationSteps(zone.generation)}/${STEPS} adım, talep ${filledSteps(zone.demand)}/${STEPS}, ticaret gerçekleşen`;
   console.log(`  ${summary}`);
   annotate("notice", summary);
   return { zones: { DK: zone }, problems };
@@ -423,7 +424,7 @@ function gapsOf(dayData, sources = ALL_SOURCES) {
   for (const zone of Object.values(ZONES).sort()) {
     if (!sources.includes(ownerOf(zone))) continue;
     const data = dayData.zones?.[zone];
-    const complete = data && filledSteps(data.demand) === STEPS && filledSteps(data.generation?.[sourceIds[0]]) === STEPS;
+    const complete = data && filledSteps(data.demand) === STEPS && generationSteps(data.generation) === STEPS && Object.values(data.generation).every(s => !s.some(Number.isFinite) || filledSteps(s) === STEPS);
     if (!complete) (out[ownerOf(zone)] ??= []).push(zone);
   }
   return out;
@@ -442,32 +443,10 @@ function fillMissing(target, fresh) {
   return count;
 }
 
-// Üretim, adım bütün olarak doldurulur: bir adımda yedi kaynağın hepsi boşsa ve taze veride o adım varsa yedisi
-// birden yazılır (dönüştürücüler bir adımın bütün kaynaklarını birlikte yazar). Dönüş: doldurulan adım sayısı.
-function fillGeneration(target, fresh) {
-  if (!fresh) return 0;
-  let count = 0;
-  for (let i = 0; i < STEPS; i++) {
-    if (!sourceIds.every((id) => target[id]?.[i] == null)) continue;
-    if (!sourceIds.some((id) => fresh[id]?.[i] != null)) continue;
-    for (const id of sourceIds) target[id][i] = fresh[id]?.[i] ?? null;
-    count++;
-  }
-  return count;
-}
-
-// Taze dizi, hedefte değeri olan her adımda da değer taşıyor mu (yani dosyadakinden eksik değil mi)
-const covers = (fresh, target) => Array.isArray(fresh) && (target || []).every((v, i) => v == null || fresh[i] != null);
-
-// Kesinleşmiş günün boşluklarını kaynaklardan yeniden ister. Bir ülke için yeni adım geldiyse ve kaynak o ülkenin
-// dosyada değeri olan her adımını da veriyorsa, ülkenin talebi ve üretimi kaynağın güncel hâliyle değiştirilir
-// (kaynaklar ilk yayımladığı değeri sonradan düzeltebiliyor: 14 Aralık'ta İsviçre'nin talebi ilk yayımda iki kat
-// yüksekti). Kaynak daha azını veriyorsa yalnızca boş adımlar doldurulur; dosyadaki veri hiçbir durumda kaybolmaz.
-// Tahmin, ticaret ve fiyat korunur; gün kesin kalır. Yeni adım gelmediyse dosya yazılmaz (yalnızca düzeltme için
-// kayıt yapılmaz; kesinleştirme iş akışı da bir şey göndermez).
+// Kesin günlerde yalnız eksik değerleri tamamla. Ölçülen sıfır da dolu bir değerdir.
 async function topUpDay(date, gaps) {
   const file = dayFile(date);
-  const day = JSON.parse(readFileSync(file));
+  const day = unmark(JSON.parse(readFileSync(file)));
   const startMs = startOf(date);
   const nulls = () => new Array(STEPS).fill(null);
   const report = [];
@@ -488,29 +467,17 @@ async function topUpDay(date, gaps) {
       for (const id of sourceIds) target.generation[id] ??= nulls();
       // Önce yalnızca boş adımlar sayılır (değiştirmeden): ilerleme yoksa bu ülkeye dokunulmaz.
       const gained = (target.demand.filter((v, i) => v == null && fresh.demand?.[i] != null).length)
-        + Array.from({ length: STEPS }, (_, i) => sourceIds.every((id) => target.generation[id][i] == null) && sourceIds.some((id) => fresh.generation?.[id]?.[i] != null)).filter(Boolean).length;
+        + Array.from({ length: STEPS }, (_, i) => sourceIds.some((id) => target.generation[id][i] == null && fresh.generation?.[id]?.[i] != null)).filter(Boolean).length;
       if (gained === 0) continue;
-      const demandCovers = covers(fresh.demand, target.demand);
-      // Kaynak bir üretim serisini geçici olarak vermezse (ör. pompaj depolama) toplam düşük görünür; böyle bir
-      // yanıt, dosyadaki tam toplamın yerine geçmesin diye yalnızca boşlukları doldurur.
-      const totalAt = (generation, i) => sourceIds.reduce((sum, id) => sum + (generation?.[id]?.[i] ?? 0), 0);
-      const noSharpDrop = Array.from({ length: STEPS }, (_, i) => i).every((i) =>
-        target.generation[sourceIds[0]][i] == null || totalAt(fresh.generation, i) >= 0.85 * totalAt(target.generation, i));
-      const generationCovers = sourceIds.every((id) => covers(fresh.generation?.[id], target.generation[id])) && noSharpDrop;
-      const demand = demandCovers ? filledSteps(fresh.demand) - filledSteps(target.demand) : fillMissing(target.demand, fresh.demand);
-      if (demandCovers) target.demand = [...fresh.demand];
-      const generation = generationCovers
-        ? filledSteps(fresh.generation[sourceIds[0]]) - filledSteps(target.generation[sourceIds[0]])
-        : fillGeneration(target.generation, fresh.generation);
-      if (generationCovers) target.generation = Object.fromEntries(sourceIds.map((id) => [id, [...fresh.generation[id]]]));
+      const demand = fillMissing(target.demand, fresh.demand);
+      const generation = fillGeneration(target.generation, fresh.generation);
       if (target.resolutionMinutes == null && fresh.resolutionMinutes != null) target.resolutionMinutes = fresh.resolutionMinutes;
       // Kaynak atfı: veri eklenen ülke, kaynağının atıf kaydında yer alır (ör. NESO'nun istediği kaynak ifadesi).
       day.meta.attribution ??= [];
       const credit = day.meta.attribution.find((entry) => (entry.id || "energy-charts") === source);
       if (!credit) day.meta.attribution.push({ ...ATTRIBUTION[source], zones: [zone] });
       else if (Array.isArray(credit.zones) && !credit.zones.includes(zone)) credit.zones.push(zone);
-      const how = demandCovers && generationCovers ? "kaynağın güncel hâli" : demandCovers || generationCovers ? "kısmen güncel hâl" : "yalnızca boşluklar";
-      report.push(`${zone} talep +${demand}, üretim +${generation} (${how})`);
+      report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
       filled += gained;
     }
   }
@@ -520,7 +487,7 @@ async function topUpDay(date, gaps) {
   }
   day.meta.toppedUpAt = new Date().toISOString();
   day.zones = Object.fromEntries(Object.entries(day.zones).sort(([a], [b]) => a.localeCompare(b)));
-  writeFileSync(file, JSON.stringify(day));
+  writeFileSync(file, JSON.stringify(reconcile(day)));
   const summary = `${date} tamamlandı (adım): ${report.join("; ")}`;
   console.log(summary);
   annotate("notice", summary);
@@ -534,7 +501,7 @@ async function collectDay(date, options) {
   const isOver = startMs + DAY_MS <= Date.now();
   const settled = startMs + DAY_MS + SETTLE_MS <= Date.now();
   const file = dayFile(date);
-  const previous = existsSync(file) ? JSON.parse(readFileSync(file)) : null;
+  const previous = existsSync(file) ? unmark(JSON.parse(readFileSync(file))) : null;
   // "auto": tahmin ve ticaret bu kaynak için dosyada zaten varsa yeniden istenmez. EPİAŞ'ta bunlar yalnızca
   // iki ek istek olduğu için her seferinde alınır.
   const owned = (source) => Object.entries(previous?.zones || {}).filter(([zone]) => ownerOf(zone) === source).map(([, data]) => data);
@@ -580,7 +547,7 @@ async function collectDay(date, options) {
       zones[zone] = fresh;
     }
     if (source === "energy-charts") {
-      const n = covered.filter((zone) => result.zones[zone].generation?.[sourceIds[0]]?.some(Number.isFinite)).length;
+      const n = covered.filter((zone) => generationSteps(result.zones[zone].generation) > 0).length;
       europeReady = !result.incomplete && n >= Math.ceil((Object.keys(ZONES).length - NOT_COVERED.size) / 2);
     }
     Object.assign(foreignPrices, result.foreignPrices || {});
@@ -613,7 +580,7 @@ async function collectDay(date, options) {
   // Süren günün dosyası, ülkelerin en az yarısının üretim verisi gelene kadar yazılmaz. Gece yarısından
   // sonraki ilk saatlerde yalnızca hızlı yayımlayan birkaç kaynak veri verir; dosya o hâliyle yayımlansa
   // site yeni günü neredeyse boş bir haritayla açardı. Bu sürede site bir önceki günü gösterir.
-  const withGeneration = Object.values(zones).filter((zone) => zone.generation?.[sourceIds[0]]?.some((v) => v !== null)).length;
+  const withGeneration = Object.values(zones).filter((zone) => generationSteps(zone.generation) > 0).length;
   const needed = isOver && !options.live && !options.finalize ? 1 : Math.ceil(Object.keys(ZONES).length / 2);
   if (withGeneration < needed) {
     // Önceki çalışmadan kalan (yayından devralınan) yetersiz dosya da kaldırılır, yoksa yayımlanırdı.
@@ -652,7 +619,7 @@ async function collectDay(date, options) {
     zones: Object.fromEntries(Object.entries(zones).sort(([a], [b]) => a.localeCompare(b))),
   };
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
-  writeFileSync(file, JSON.stringify(out));
+  writeFileSync(file, JSON.stringify(reconcile(out)));
   console.log(`${date}: ${Object.keys(zones).length} ülke yazıldı${final ? " (kesinleşti)" : isOver ? "" : " (gün sürüyor)"}`);
   return true;
 }

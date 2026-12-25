@@ -76,7 +76,7 @@ async function init() {
   const noonStep = Math.min(stepCount - 1, Math.round((12 * 60) / day.meta.stepMinutes));
   // Süren günde açılış anı, ülkelerin en az beşte dördünün verisi olan son adımdır (kaynaklar farklı
   // gecikmelerle yayımlar; daha yeni saatlerde harita yarı boş görünürdü); bitmiş günde öğle.
-  const hasData = (zone, step) => day.zones[zone]?.generation[SOURCES[0].id][step] != null;
+  const hasData = (zone, step) => SOURCES.some(s => day.zones[zone]?.generation?.[s.id]?.[step] != null);
   let liveStep = null;
   if (day.meta.partial) {
     const enough = Math.max(1, Math.ceil(Object.keys(day.zones).length * 0.8));
@@ -168,8 +168,11 @@ async function init() {
     const key = `${id}:${step}`;
     if (!mixCache.has(key)) {
       // Değeri olmayan ülke ya da adım sıfır sayılmaz; "missing" olarak işaretlenir.
-      const ids = listOf(id).filter((z) => day.zones[z]?.generation?.[SOURCES[0].id][step] != null);
-      const values = SOURCES.map((s) => ids.reduce((sum, z) => sum + day.zones[z].generation[s.id][step], 0));
+      const ids = listOf(id).filter((z) => hasData(z, step));
+      const values = SOURCES.map((s) => {
+        const reported = ids.map(z => day.zones[z].generation[s.id][step]).filter(Number.isFinite);
+        return reported.length ? reported.reduce((sum, v) => sum + v, 0) : null;
+      });
       mixCache.set(key, { values, total: values.reduce((a, b) => a + b, 0), count: ids.length, missing: ids.length === 0 });
     }
     return mixCache.get(key);
@@ -399,6 +402,7 @@ async function init() {
     const summary = [];
     SOURCES.forEach((source, i) => {
       const value = mix.values[i];
+      if (value == null) return;
       const share = mix.total > 0 ? value / mix.total : 0;
       const text = `${sourceName(source)}: ${fmt.mw.format(value)} MW (${fmt.pct.format(share)})`;
       summary.push(text);
@@ -426,7 +430,9 @@ async function init() {
     const both = !id && hasTR;
     const mixEx = both ? mixOf(EX_TR, state.step) : null;
     $("mix-scope").textContent = id ? nameOf(id) : `${t.total} · ${t.allZones(mix.count)}${both ? ` · ${t.withTR}` : ""}`;
-    $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000);
+    const incomplete = !mix.missing && mix.values.includes(null);
+    $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000) + (incomplete ? "*" : "");
+    if (incomplete) $("mix-scope").textContent += " · " + t.missingData(mix.values.flatMap((v,i) => v == null ? [sourceName(SOURCES[i])] : []).join(", "));
     fillBar($("mix-bar"), mix);
     $("mix-ex").hidden = !both;
     if (both) {
@@ -440,10 +446,10 @@ async function init() {
     SOURCES.forEach((source, i) => {
       const value = mix.values[i];
       const row = make("li", value > 0 ? "" : "is-zero");
-      const shown = mix.missing ? "—" : `${fmt.mw.format(value)} MW`;
+      const shown = mix.missing || value == null ? "—" : `${fmt.mw.format(value)} MW`;
       row.append(swatch(source.color), make("span", "mix-name", sourceName(source)), make("span", "mix-value", shown));
       if (both) {
-        const cell = make("span", "mix-value mix-ex-value", mixEx.missing ? "—" : `${fmt.mw.format(mixEx.values[i])} MW`);
+        const cell = make("span", "mix-value mix-ex-value", mixEx.missing || mixEx.values[i] == null ? "—" : `${fmt.mw.format(mixEx.values[i])} MW`);
         cell.title = t.withoutTR;
         row.append(cell);
       }
@@ -512,7 +518,7 @@ async function init() {
     for (const [scope, word] of totals) {
       const mix = mixOf(scope, state.step);
       const tr = make("tr", "is-total");
-      const cell = (value) => make("td", "num", mix.missing ? "—" : fmt.mw.format(value));
+      const cell = (value) => make("td", "num", mix.missing || value == null ? "—" : fmt.mw.format(value));
       tr.append(make("th", "", word ? fmt.t.totalRow(word) : fmt.t.total), cell(mix.total));
       for (const value of mix.values) tr.append(cell(value));
       tbody.append(tr);
@@ -522,7 +528,7 @@ async function init() {
       .sort((a, b) => a.mix.missing - b.mix.missing || b.mix.total - a.mix.total);
     for (const { id, mix } of rows) {
       const tr = make("tr", mix.missing ? "is-missing" : "");
-      const cell = (value) => make("td", "num", mix.missing ? "—" : fmt.mw.format(value));
+      const cell = (value) => make("td", "num", mix.missing || value == null ? "—" : fmt.mw.format(value));
       tr.append(make("th", "", nameOf(id)), cell(mix.total));
       for (const value of mix.values) tr.append(cell(value));
       tbody.append(tr);
@@ -657,7 +663,7 @@ async function init() {
       overlay: both ? [{ id: "totalEx", label: `${t.total} · ${t.withoutTR}`, color: "#efefef", dash: true, values: totalOf(ex.generation) }] : [],
       legend: both ? [{ label: `${t.total} · ${t.withoutTR}`, color: "#efefef", dash: true }] : null,
       tipExtra: both ? (at) => [{ label: `${t.total} · ${t.withTR}`, value: totalOf(data.generation)[at] }] : null,
-      empty: hasAny(data.generation[0].values) ? null : t.noData,
+      empty: data.generation.some(g => hasAny(g.values)) ? null : t.noData,
     });
 
     const demandSeries = [

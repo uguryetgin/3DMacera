@@ -1,3 +1,5 @@
+import { generationSteps } from "./generation.mjs";
+
 // Energy-Charts "public_power" yanıtını bu projenin günlük dosya biçimine çevirir.
 
 // Energy-Charts'ın üretim kalemleri -> haritadaki yedi sınıf.
@@ -46,16 +48,23 @@ export function convertPublicPower(response, sourceIds, startMs, steps, stepMinu
       notes.push(`tanınmayan seri "other" sayıldı: ${series.id}`);
       classOf.set(series.id, "other");
     }
-    generationSeries.push(series.id);
+    if (!generationSeries.includes(series.id)) generationSeries.push(series.id);
   }
 
+  const active = new Set();
+  for (const row of response.data || []) {
+    const ms = Date.parse(row.timestamp);
+    if (ms < startMs + steps * stepMinutes * 60000 && ms + interval * 60000 > startMs)
+      for (const id of generationSeries) if (Number.isFinite(row.values[id])) active.add(id);
+  }
+  const groups = sourceIds.map(id => [id, [...active].filter(k => classOf.get(k) === id)]);
   const generation = Object.fromEntries(sourceIds.map((id) => [id, new Array(steps).fill(null)]));
   const demand = new Array(steps).fill(null);
   const stepMs = stepMinutes * 60000;
   let clamped = 0;
   for (const row of response.data || []) {
     const first = Math.round((Date.parse(row.timestamp) - startMs) / stepMs);
-    const present = generationSeries.filter((id) => typeof row.values[id] === "number");
+    const present = generationSeries.filter((id) => Number.isFinite(row.values[id]));
     const sums = Object.fromEntries(sourceIds.map((id) => [id, 0]));
     for (const id of present) {
       const value = row.values[id];
@@ -66,12 +75,15 @@ export function convertPublicPower(response, sourceIds, startMs, steps, stepMinu
     // Saatlik veri, 15 dakikalık ızgarada o saatin dört adımına aynı değerle yazılır.
     for (let step = first; step < first + interval / stepMinutes; step++) {
       if (step < 0 || step >= steps) continue;
-      if (present.length > 0) for (const id of sourceIds) generation[id][step] = Math.round(sums[id]);
+      for (const [id, parts] of groups) {
+        if (parts.length && parts.every(k => Number.isFinite(row.values[k])))
+          generation[id][step] = Math.round(sums[id]);
+      }
       demand[step] = load;
     }
   }
   if (clamped > 0) notes.push(`${clamped} negatif üretim değeri sıfır sayıldı`);
-  const filled = generation[sourceIds[0]].filter((v) => v !== null).length;
+  const filled = generationSteps(generation);
   if (filled === 0) return { zone: null, notes: [...notes, "hiç üretim değeri yok"] };
   if (filled < steps) notes.push(`${steps - filled}/${steps} adımda veri yok`);
   return { zone: { generation, demand, resolutionMinutes: interval }, notes };

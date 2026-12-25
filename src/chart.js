@@ -86,10 +86,11 @@ export function createChart(container, { onScrub }) {
     const n = model.stepCount;
     const layers = [];
     if (model.stacked) {
-      const complete = (i) => model.series.every((s) => s.values[i] != null);
+      // Boş bir seri, diğer yayımlanmış üretim alanlarını gizlememeli.
       const base = new Array(n).fill(0);
       for (const series of [...model.series].reverse()) {
         const low = base.slice();
+        const complete = (i) => Number.isFinite(series.values[i]);
         for (let i = 0; i < n; i++) if (complete(i)) base[i] += series.values[i];
         layers.push({ series, low, high: base.slice(), filled: complete });
       }
