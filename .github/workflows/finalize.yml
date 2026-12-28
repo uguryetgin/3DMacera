@@ -2,6 +2,9 @@
 # ve depoya kaydedilir. Bir gün, veri sağlayıcının hız sınırı yüzünden 45 dakika kadar sürebilir.
 # Saatlik yayını ("Güncelle ve yayımla") bekletmesin diye ayrı bir iş akışıdır. Her kaydedilen günün
 # ardından yayın iş akışı başlatılır; böylece gün hemen siteye girer.
+# Başka iş yoksa, bitiminden 3 ve 14 gün geçen günler kaynakların güncel değerleriyle birer kez yeniden toplanır
+# (hepsi birlikte yaklaşık 15 dakika). Elle çalıştırırken "renew" alanına gün ya da aralık yazılırsa önce o
+# günler yeniden toplanır.
 # Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
 name: Geçmiş günleri kesinleştir
 
@@ -10,6 +13,11 @@ on:
     # Yayından ayrı bir dakikada; bir önceki çalışma sürüyorsa yenisi sırada bekler
     - cron: '47 * * * *'
   workflow_dispatch:
+    inputs:
+      renew:
+        description: 'Yeniden toplanacak kesinleşmiş günler (ör. 2026-12-04:2026-12-27). Boşsa olağan çalışma.'
+        required: false
+        type: string
 
 permissions:
   contents: write # kesinleşen gün dosyalarını depoya kaydetmek için
@@ -45,17 +53,30 @@ jobs:
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
+          INPUT_RENEW: ${{ inputs.renew }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for ROUND in 1 2 3 4; do
-            node scripts/collect.mjs --finalize=7 --max=1
-            # Yalnızca kesinleşmiş gün dosyaları kaydedilir
-            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add
-            if git diff --cached --quiet; then break; fi
-            git commit -m "Veri: kesinleşen gün"
-            git push || { git pull --rebase && git push; }
+          # Yalnızca kesinleşmiş gün dosyaları kaydedilir. Kaydedilecek değişiklik yoksa 1 döner.
+          stage() {
+            node -e "const fs=require('fs');const d='public/data/days/';for(const f of fs.readdirSync(d)){if(JSON.parse(fs.readFileSync(d+f)).meta.final)console.log(d+f)}" | xargs -r git add || exit 1
+            ! git diff --cached --quiet
+          }
+          publish() {
+            git commit -m "$1"
+            git push || { git pull --rebase; git push; }
             # İş akışının kendi gönderimi yayını tetiklemez; yayın burada açıkça başlatılır.
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/dispatches" -f ref=main \
               || echo "::warning::Yayın başlatılamadı; gün bir sonraki saatlik yayında siteye girer."
+          }
+          if [ -n "$INPUT_RENEW" ]; then
+            RESULT=0
+            node scripts/collect.mjs --renew "$INPUT_RENEW" || RESULT=$?
+            if stage; then publish "Veri: yeniden toplanan günler"; fi
+            exit $RESULT
+          fi
+          for ROUND in 1 2 3 4; do
+            node scripts/collect.mjs --finalize=7 --max=1
+            if ! stage; then break; fi
+            publish "Veri: kesinleşen gün"
           done

@@ -25,6 +25,9 @@
 //   --topup          belirtilen kesinleşmiş günlerin eksik talep ve üretimini kaynaklardan tamamlar; kaynak
 //                    yalnız boş hücreler değişir, gün kesin kalır
 //                    (ör. --topup 2026-12-14; --source= ile yalnızca belirli kaynaklar)
+//   --renew          belirtilen kesinleşmiş günlerin üretim, talep ve ticaretini kaynakların güncel değerleriyle
+//                    değiştirir, gün kesin kalır; aralık da yazılabilir (ör. --renew 2026-12-04:2026-12-27).
+//                    --finalize bunu her gün için 3. ve 14. günde kendiliğinden yapar
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
 import { reconcile, unmark, generationSteps, fillGeneration } from "./lib/generation.mjs";
@@ -57,6 +60,11 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
+// Kaynaklar ilk yayımladıkları değeri (yanlış sıfırlar dahil) günler sonra düzeltebiliyor. Kesinleşmiş gün,
+// bitiminden bu kadar gün sonra birer kez yeniden toplanır. Alınamazsa RENEW_TRY_DAYS boyunca yeniden denenir.
+const RENEW_AFTER_DAYS = [3, 14];
+const RENEW_TRY_DAYS = 7;
+const RENEW_SPAN_DAYS = 31; // tek istekte en çok bu kadar günlük aralık istenir
 const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
 const startOf = (date) => Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
 const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler için: { ÜLKE: "kod" }
@@ -161,9 +169,11 @@ async function request(endpoint, query) {
 
 // priceRetry: tahmin ve ticaret istenmediğinde yalnızca fiyatı yeniden denenecek ülkeler (Set) ya da null.
 // onlyZones: yalnızca bu ülkelerin üretim ve talebi istenir (Set) ya da null (hepsi).
-async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry = null, onlyZones = null }) {
+// span: yeniden toplamada { startMs, endMs, responses }. Günler tek tek değil bu aralıkla bir kez istenir; yanıt
+// bellekte kalır, her gün kendi bölümünü okur. Üretim, talep ve ticaret alınır; tahmin yeniden istenmez.
+async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry = null, onlyZones = null, span = null }) {
   const dayIsOver = startMs + 24 * 3600000 < Date.now();
-  const range = `start=${isoMinute(startMs)}&end=${isoMinute(startMs + 24 * 3600000 - 60000)}`;
+  const range = `start=${isoMinute(span?.startMs ?? startMs)}&end=${isoMinute((span?.endMs ?? startMs + DAY_MS) - 60000)}`;
   const cacheDir = new URL(`.cache/energy-charts/${date}/`, root);
   mkdirSync(cacheDir, { recursive: true });
   const problems = [];
@@ -172,8 +182,9 @@ async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry 
   // Tamamlanmış günün ham yanıtı (ya da "veri yok" bilgisi) saklanır; yeniden çalıştırmada API'ye gidilmez.
   async function load(name, endpoint, query) {
     const file = new URL(`${name}.json`, cacheDir);
-    if (!refresh && existsSync(file)) return JSON.parse(readFileSync(file));
-    const result = await request(endpoint, `${query}&${range}`);
+    if (!span && !refresh && existsSync(file)) return JSON.parse(readFileSync(file));
+    const result = span?.responses.get(name) ?? await request(endpoint, `${query}&${range}`);
+    span?.responses.set(name, result);
     if (result.error) {
       incomplete = true;
       if (result.error === "servis beklemede") return null;
@@ -181,8 +192,18 @@ async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry 
       return null;
     }
     const value = result.missing ? { none: true } : result.body;
-    if (dayIsOver) writeFileSync(file, JSON.stringify(value));
+    if (dayIsOver && !span) writeFileSync(file, JSON.stringify(value));
     return value;
+  }
+
+  // Aralıklı istekte üretim ve ticaret ayrı uç noktalardır; yanıtlar aynı anda, birer sırayla alınır.
+  if (span && span.responses.size === 0) {
+    const codes = Object.values(ZONES).sort().filter((zone) => !NOT_COVERED.has(zone)).map(codeOf);
+    const lane = async (suffix, endpoint) => {
+      for (const code of codes) await load(code + suffix, endpoint, `country=${code}`);
+    };
+    await Promise.all([lane("", "public_power"), lane(".cbet", "cbet")]);
+    problems.length = 0; // aynı notlar aşağıda, günün kendi okumasında yeniden yazılır
   }
 
   // 1) Üretim ve talep
@@ -273,7 +294,10 @@ async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry 
     console.log(`  fiyat${onlyZones ? ` (yeniden deneme: ${[...onlyZones].join(", ")})` : ""}: ${Object.values(zones).filter((z) => z.price).length + Object.keys(foreignPrices).length} ülke`);
   }
   if (extras) await Promise.all([forecasts(), trades(), prices()]);
-  else if (priceRetry?.size) await prices(priceRetry);
+  else {
+    if (span) await trades();
+    if (priceRetry?.size) await prices(priceRetry);
+  }
   return { zones, problems, incomplete, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
 }
 
@@ -506,7 +530,7 @@ async function collectDay(date, options) {
   // iki ek istek olduğu için her seferinde alınır.
   const owned = (source) => Object.entries(previous?.zones || {}).filter(([zone]) => ownerOf(zone) === source).map(([, data]) => data);
   const hadExtras = (source) => owned(source).some((data) => data.trade) && owned(source).some((data) => data.price);
-  const wantsExtras = (source) => options.extras === "on" || (options.extras === "auto" && (source === "epias" || !hadExtras(source)));
+  const wantsExtras = (source) => options.extras === "on" || (options.span && source === "epias") || (options.extras === "auto" && (source === "epias" || !hadExtras(source)));
   const withExtras = new Set();
   const zones = { ...(previous?.zones || {}) };
   const attribution = new Map(
@@ -543,6 +567,13 @@ async function collectDay(date, options) {
         }
         for (const key of ["eur", "try"]) fillMissing(fresh.price?.[key], before.price?.[key]);
         fillMissing(fresh.trade?.net, before.trade?.net);
+        // Yeniden toplamada kaynağın artık vermediği komşu ya da adım da silinmez.
+        if (options.span && fresh.trade?.kind === before.trade?.kind) {
+          for (const [partner, values] of Object.entries(before.trade?.partners || {})) {
+            if (fresh.trade.partners[partner]) fillMissing(fresh.trade.partners[partner], values);
+            else fresh.trade.partners[partner] = values;
+          }
+        }
       }
       zones[zone] = fresh;
     }
@@ -598,6 +629,12 @@ async function collectDay(date, options) {
     console.log(`${date}: Avrupa yanıtı eksik, önceki dosya korundu`);
     return false;
   }
+  // Yeniden toplama ancak Avrupa yanıtının tamamı alındıysa yazılır; yoksa gün toplanmış sayılır, bir daha denenmezdi.
+  if (options.span && options.sources.includes("energy-charts") && !europeReady) {
+    annotate("warning", `${date}: Avrupa yanıtı eksik, yeniden toplanmadı`);
+    console.log(`${date}: Avrupa yanıtı eksik, önceki dosya korundu`);
+    return false;
+  }
   if (options.live && !europeReady) annotate("warning", `${date}: Avrupa kaynağı eksik, geçici veri korundu`);
 
   const out = {
@@ -625,14 +662,20 @@ async function collectDay(date, options) {
 }
 
 // Dizin, klasördeki gün dosyalarından yeniden kurulur. updatedAt, açık duran sayfanın yeni veriyi fark
-// etmesi içindir.
+// etmesi içindir. collected, kesinleşmiş her günün son toplanma anıdır; gün dosyalarını saklayan bir okuyucu
+// yeniden toplanan günü bununla fark eder.
 function updateIndex() {
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
   const days = readdirSync(new URL("public/data/days/", root))
     .map((name) => name.match(/^(\d{4}-\d{2}-\d{2})\.json$/)?.[1])
     .filter(Boolean)
     .sort();
-  const index = { latest: days[days.length - 1], days, updatedAt: new Date().toISOString() };
+  const collected = {};
+  for (const date of days) {
+    const { meta } = JSON.parse(readFileSync(dayFile(date)));
+    if (meta.final && meta.collectedAt) collected[date] = meta.collectedAt;
+  }
+  const index = { latest: days[days.length - 1], days, updatedAt: new Date().toISOString(), collected };
   writeFileSync(new URL("public/data/index.json", root), JSON.stringify(index, null, 2) + "\n");
 }
 
@@ -680,6 +723,50 @@ function patchDays(count) {
   return out;
 }
 
+// Kesinleşmiş olup yeniden toplanma sırası gelen günler (en yenisi önce). Eksik adımların tamamlanması
+// (toppedUpAt) toplama sayılmaz: orada dolu değerler değişmez.
+function renewDays() {
+  const today = turkeyDate(Date.now());
+  const out = [];
+  for (let back = 1; back <= Math.max(...RENEW_AFTER_DAYS) + RENEW_TRY_DAYS; back++) {
+    const date = turkeyDate(startOf(today) - back * DAY_MS + DAY_MS / 2);
+    if (!existsSync(dayFile(date))) continue;
+    const { meta } = JSON.parse(readFileSync(dayFile(date)));
+    if (!meta.final || (meta.version || 1) < DATA_VERSION) continue;
+    const due = RENEW_AFTER_DAYS.some((days) => {
+      const from = startOf(date) + (1 + days) * DAY_MS;
+      return Date.now() >= from && Date.now() < from + RENEW_TRY_DAYS * DAY_MS && !(Date.parse(meta.collectedAt) >= from);
+    });
+    if (due) out.push(date);
+  }
+  return out;
+}
+
+// Günleri kaynakların güncel değerleriyle yeniden toplar. Dönüş: yazılan günler.
+async function renew(dates, options) {
+  const written = [];
+  let span = null;
+  for (const date of [...dates].sort()) {
+    const startMs = startOf(date);
+    if (!span || startMs + DAY_MS > span.startMs + RENEW_SPAN_DAYS * DAY_MS) {
+      const last = [...dates].sort().filter((d) => startOf(d) + DAY_MS <= startMs + RENEW_SPAN_DAYS * DAY_MS).at(-1);
+      span = { startMs, endMs: startOf(last) + DAY_MS, responses: new Map() };
+    }
+    console.log(`${date} yeniden toplanıyor...`);
+    if (await collectDay(date, { ...options, extras: "off", span })) written.push(date);
+  }
+  return written;
+}
+
+// "2026-12-04:2026-12-27" -> aradaki bütün günler
+function expandRange(text) {
+  const [first, last = first] = text.split(":");
+  if (![first, last].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) || first > last) throw new Error(`Gün ya da aralık anlaşılamadı: ${text}`);
+  const out = [];
+  for (let ms = startOf(first) + DAY_MS / 2; turkeyDate(ms) <= last; ms += DAY_MS) out.push(turkeyDate(ms));
+  return out;
+}
+
 const args = process.argv.slice(2);
 const sourceArg = (args.find((a) => a.startsWith("--source=")) || "--source=all").slice(9);
 const requestedSources = sourceArg === "all" ? ALL_SOURCES : sourceArg.split(",").map((source) => source.trim());
@@ -709,13 +796,15 @@ const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max"
 // Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir (Energy-Charts'ta ülke başına
 // 31 sn), birkaç dakikayı geçmez.
 const patches = finalize > 0 && !pending.length ? patchDays(finalize) : [];
+// Yeni gün ve eksik tamamlama önce gelir; yeniden toplama başka iş yokken yapılır (yaklaşık 15 dakika).
+const renewals = finalize > 0 && !pending.length && !patches.length ? renewDays() : [];
 const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);
 const yesterdayOpen = !(existsSync(dayFile(yesterdayDate)) && JSON.parse(readFileSync(dayFile(yesterdayDate))).meta.final);
 const dates = [...explicit, ...pending, ...(live && yesterdayOpen ? [yesterdayDate] : []), ...(today ? [todayDate] : [])];
 const pendingArg = Number(value("pending") || 0);
 if (pendingArg > 0) {
-  const waiting = [...pendingDays(pendingArg), ...patchDays(pendingArg).map((patch) => patch.date)];
+  const waiting = [...new Set([...pendingDays(pendingArg), ...patchDays(pendingArg).map((patch) => patch.date), ...renewDays()])];
   console.error(`Kesinleştirilecek ya da tamamlanacak günler: ${waiting.length ? waiting.join(", ") : "yok"}`);
   console.log(waiting.length);
 } else if (args.includes("--topup")) {
@@ -739,13 +828,25 @@ if (pendingArg > 0) {
     console.log(`${date} tamamlanıyor (${Object.entries(gaps).map(([source, list]) => `${source}: ${list.join(", ")}`).join("; ")})...`);
     await topUpDay(date, gaps);
   }
+} else if (args.includes("--renew")) {
+  // Belirtilen kesinleşmiş günler, sırası beklenmeden yeniden toplanır.
+  const wanted = [...new Set(explicit.flatMap(expandRange))];
+  const ready = wanted.filter((date) => existsSync(dayFile(date)) && JSON.parse(readFileSync(dayFile(date))).meta.final);
+  for (const date of wanted) if (!ready.includes(date)) console.error(`${date}: kesinleşmiş gün dosyası yok, atlandı`);
+  const written = await renew(ready, options);
+  updateIndex();
+  if (written.length === 0 || written.length < wanted.length) process.exitCode = 1;
 } else if (args.includes("--index")) {
+  updateIndex();
+} else if (renewals.length > 0) {
+  // Alınamazsa günler olduğu gibi kalır ve sonraki çalışmada yeniden denenir.
+  await renew(renewals, options);
   updateIndex();
 } else if (dates.length === 0 && patches.length === 0) {
   if (finalize > 0) {
     console.log("Kesinleştirilecek gün yok.");
   } else {
-    console.error("Kullanım: npm run collect -- <YYYY-AA-GG ...> | --today | --live | --finalize=N [--max=M] | --topup <YYYY-AA-GG ...> | --index [--source=all|kaynak,kaynak] [--extras=on|off|auto] [--refresh]");
+    console.error("Kullanım: npm run collect -- <YYYY-AA-GG ...> | --today | --live | --finalize=N [--max=M] | --topup <YYYY-AA-GG ...> | --renew <YYYY-AA-GG[:YYYY-AA-GG] ...> | --index [--source=all|kaynak,kaynak] [--extras=on|off|auto] [--refresh]");
     process.exitCode = 1;
   }
 } else {

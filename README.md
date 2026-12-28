@@ -59,6 +59,7 @@ Veri dosyalarını üretmek için:
 npm run collect -- 2026-12-13        # belirli bir gün: public/data/days/<tarih>.json
 npm run collect -- --live            # süren günler (bugün ve kesinleşmemişse dün)
 npm run collect -- --finalize=7      # son 7 günden kesinleşmemiş olanlar
+npm run collect -- --renew 2026-12-04:2026-12-27   # kesinleşmiş günleri kaynakların güncel değerleriyle yeniler
 npm run geo                          # public/geo/countries.json (ülke sınırları)
 npm run sample                       # public/data/sample-day.json (örnek gün)
 ```
@@ -112,6 +113,12 @@ için her saat boşuna çalışılmaz. Elle de yapılabilir (`--source=` ile yal
 ```bash
 npm run collect -- --topup 2026-12-14   # kesinleşmiş günün eksik adımlarını kaynaklardan tamamlar
 ```
+
+Kaynaklar ilk yayımladıkları değeri günler sonra da düzeltebiliyor (Aralık 2026'da İsviçre hidrosu, Belçika gazı ve
+bazı yanlış sıfırlar). Bu yüzden kesinleşmiş her gün, bitiminden **3 ve 14 gün** sonra birer kez yeniden toplanır:
+üretim, talep ve ticaret kaynağın güncel değeriyle değiştirilir; kaynağın artık vermediği değer, tahmin ve fiyat
+korunur. Avrupa yanıtı eksikse gün değişmez ve yedi gün boyunca yeniden denenir. Sırası gelen günler tek aralıkla
+istenir; günlük iş yaklaşık 15 dakika sürer. Elle: Actions → "Geçmiş günleri kesinleştir" → `renew` alanı.
 
 Süren günde yayımlanabilir bölgelerinin fiyatı eksik kalan ülkelerin (ör. Belçika, İsviçre; kaynak bazı bölgeleri
 gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca bu bölgeler için yeniden denenir.
@@ -194,7 +201,7 @@ fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır (yıldızla işaret
 ## Veri dosyası biçimi
 
 `public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
-hangi günlerin bulunduğunu listeler. `meta.partial` günün sürdüğünü, `meta.final` verinin kesinleştiğini belirtir:
+hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (`collected`) listeler. `meta.partial` günün sürdüğünü, `meta.final` verinin kesinleştiğini belirtir:
 
 - `meta.start`: günün başladığı an (UTC), `meta.stepMinutes`: adım uzunluğu, `meta.timezone`: gösterim saat dilimi.
 - `zones.<ülke>.generation.<kaynak>`: adım başına MW değerleri; her değer, döneminin **başlangıcını** gösterir.

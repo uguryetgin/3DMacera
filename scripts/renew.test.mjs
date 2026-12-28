@@ -1,0 +1,143 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, writeFileSync, readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { ZONES, SOURCES } from "../src/config.js";
+
+const europe = Object.values(ZONES).filter((c) => !["TR", "GB", "DK"].includes(c));
+const row = (v) => Array(96).fill(v);
+const endOf = (date) => Date.parse(`${date}T21:00:00Z`);
+
+// Kesinleşmiş gün: bütün ülkelerde gaz 100, güneş 0, talep 500; tahmin ve fiyat dolu.
+function finalDay(date, collectedAt, change = () => {}) {
+  const zone = () => ({
+    generation: Object.fromEntries(SOURCES.map(({ id }) => [id, row(id === "gas" ? 100 : id === "solar" ? 0 : null)])),
+    demand: row(500), resolutionMinutes: 15,
+    trade: { net: row(7), partners: { AT: row(7) }, kind: "scheduled" },
+    price: { eur: row(42), complete: true }, forecast: { wind: row(9) }, forecastType: "day-ahead",
+  });
+  const day = {
+    meta: { sample: false, date, timezone: "Europe/Istanbul", start: new Date(endOf(date) - 86400000).toISOString(),
+      stepMinutes: 15, collectedAt, partial: false, final: true, version: 3, generationPolicy: 3,
+      attribution: [{ id: "energy-charts", zones: europe }] },
+    sources: SOURCES.map(({ id }) => id),
+    zones: Object.fromEntries([...europe, "TR"].sort().map((c) => [c, zone()])),
+  };
+  change(day);
+  return day;
+}
+
+// Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30, talep 510 verir.
+function run(days, now, args, { broken = "" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "harita-"));
+  try {
+    for (const f of ["package.json", "src", "scripts"])
+      cpSync(new URL("../" + f, import.meta.url), join(root, f), { recursive: true });
+    const dir = join(root, "public/data/days");
+    mkdirSync(dir, { recursive: true });
+    for (const day of days) writeFileSync(join(dir, `${day.meta.date}.json`), JSON.stringify(day));
+    writeFileSync(join(root, "mock.mjs"), `
+      const start = ${JSON.stringify(now)}; Date.now = () => Date.parse(start);
+      globalThis.setTimeout = fn => queueMicrotask(fn);
+      globalThis.fetch = async (address) => {
+        const url = new URL(address), q = url.searchParams, endpoint = url.pathname.split("/").at(-1);
+        console.log("istek " + endpoint + " " + q.get("country") + " " + q.get("start") + " " + q.get("end"));
+        if (endpoint === ${JSON.stringify(broken)}) return new Response("", { status: 503 });
+        if (!["public_power", "cbet"].includes(endpoint)) return new Response("", { status: 404 });
+        const data = [];
+        for (let t = Date.parse(q.get("start")); t <= Date.parse(q.get("end")); t += 900000) data.push({
+          timestamp: new Date(t).toISOString(),
+          values: endpoint === "cbet" ? { sum: 0.02, austria: 0.02 }
+            : { load: 510, fossil_gas: 150, solar: q.get("country") === "fr" ? null : 30 },
+        });
+        const ids = endpoint === "cbet" ? ["sum", "austria"] : ["load", "fossil_gas", "solar"];
+        return Response.json({ license: "CC BY 4.0", unit: endpoint === "cbet" ? "GW" : "MW", interval_minutes: 15,
+          attributes: { sign_convention: "positive = import" }, series: ids.map(id => ({ id, name: id })), data });
+      };`);
+    const r = spawnSync(process.execPath, ["--import", "./mock.mjs", "scripts/collect.mjs", ...args],
+      { cwd: root, encoding: "utf8", timeout: 20000, env: { ...process.env, EPIAS_USERNAME: "", EPIAS_PASSWORD: "", GITHUB_ACTIONS: "" } });
+    const read = (date) => JSON.parse(readFileSync(join(dir, `${date}.json`), "utf8"));
+    let index = null;
+    try { index = JSON.parse(readFileSync(join(root, "public/data/index.json"), "utf8")); } catch {}
+    return { ...r, index, days: Object.fromEntries(days.map(({ meta }) => [meta.date, read(meta.date)])),
+      requests: r.stdout.split("\n").filter((line) => line.startsWith("istek ")) };
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test("Kesinleşmiş gün 3. ve 14. günde birer kez sıraya girer", () => {
+  const now = "2026-02-19T23:30:00Z"; // 16 Şubat'ın bitiminden 3 gün, 5 Şubat'ınkinden 14 gün 2,5 saat sonra
+  const days = [
+    finalDay("2026-02-18", "2026-02-19T01:00:00Z"), // daha 3 gün olmadı
+    finalDay("2026-02-16", "2026-02-17T01:00:00Z"), // sırada
+    finalDay("2026-02-15", "2026-02-18T22:00:00Z"), // 3. günde toplanmış
+    finalDay("2026-02-05", "2026-02-08T22:00:00Z"), // 14. gün sırada
+    finalDay("2026-02-04", "2026-02-18T22:00:00Z"), // 14. günde toplanmış
+    finalDay("2026-01-20", "2026-01-21T01:00:00Z"), // süresi geçmiş
+  ];
+  // Son 1 günün bekleyeni yok; sayı yalnız yeniden toplanacak günlerdir.
+  const r = run(days, now, ["--pending=1"]);
+  assert.match(r.stderr, /2026-02-16, 2026-02-05\n/);
+  assert.equal(r.stdout.trim(), "2");
+});
+
+test("Olağan kesinleştirme, bekleyen gün yoksa sırası gelen günleri tek aralıkla yeniden toplar", () => {
+  const days = [
+    finalDay("2026-02-18", "2026-02-19T01:00:00Z"), finalDay("2026-02-16", "2026-02-17T01:00:00Z"),
+    finalDay("2026-02-05", "2026-02-08T22:00:00Z"),
+  ];
+  const r = run(days, "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=energy-charts"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.requests.filter((x) => x.includes(" public_power ")).length, europe.length);
+  assert.equal(r.requests.filter((x) => x.includes(" cbet ")).length, europe.length);
+  assert.ok(r.requests.filter((x) => /public_power |cbet /.test(x)).every((x) => x.endsWith("2026-02-04T21:00Z 2026-02-16T20:59Z")));
+  assert.equal(r.days["2026-02-16"].zones.DE.generation.solar[50], 30);
+  assert.equal(r.days["2026-02-05"].zones.DE.generation.solar[50], 30);
+  assert.deepEqual(r.days["2026-02-18"], days[0]);
+});
+
+test("Yeniden toplama yanlış sıfırı değiştirir; kaynakta olmayan değer, tahmin ve fiyat korunur", () => {
+  const days = ["2026-02-10", "2026-02-11", "2026-02-12"].map((date) => finalDay(date, `${date}T23:30:00Z`));
+  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=energy-charts"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  for (const date of ["2026-02-10", "2026-02-11"]) {
+    const { meta, zones } = r.days[date];
+    assert.equal(meta.final, true);
+    assert.ok(meta.collectedAt > `${date}T23:30:00Z`);
+    assert.equal(r.index.collected[date], meta.collectedAt);
+    assert.deepEqual(zones.DE.generation.solar, row(30));
+    assert.deepEqual(zones.DE.generation.gas, row(150));
+    assert.deepEqual(zones.DE.demand, row(510));
+    assert.deepEqual(zones.DE.trade, { net: row(20), partners: { AT: row(20) }, kind: "scheduled" });
+    assert.deepEqual(zones.FR.generation.solar, row(0)); // kaynak bu türü vermedi
+    assert.deepEqual(zones.DE.price.eur, row(42));
+    assert.deepEqual(zones.DE.forecast, { wind: row(9) });
+    assert.deepEqual(zones.TR, finalDay(date, "").zones.TR);
+  }
+  assert.deepEqual(r.days["2026-02-12"], days[2]);
+  assert.equal(r.index.collected["2026-02-12"], "2026-02-12T23:30:00Z");
+});
+
+test("Kaynak kesintisinde ve ticaret alınamadığında gün değişmez, elle istenen iş başarısız olur", () => {
+  for (const broken of ["public_power", "cbet"]) {
+    const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z")];
+    const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=energy-charts"], { broken });
+    assert.equal(r.status, 1);
+    assert.deepEqual(r.days["2026-02-10"], days[0]);
+  }
+});
+
+test("Kaynağın artık vermediği komşunun ticareti silinmez", () => {
+  const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z", (d) => { d.zones.DE.trade.partners.PL = row(3); })];
+  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=energy-charts"]);
+  assert.deepEqual(r.days["2026-02-10"].zones.DE.trade.partners, { AT: row(20), PL: row(3) });
+});
+
+test("Dizinde yalnız kesinleşmiş günün toplanma zamanı bulunur", () => {
+  const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z"),
+    finalDay("2026-02-11", "2026-02-11T10:00:00Z", (d) => { d.meta.final = false; d.meta.partial = true; })];
+  const { index } = run(days, "2026-02-11T12:00:00Z", ["--index"]);
+  assert.deepEqual(index.days, ["2026-02-10", "2026-02-11"]);
+  assert.deepEqual(index.collected, { "2026-02-10": "2026-02-10T23:30:00Z" });
+});
