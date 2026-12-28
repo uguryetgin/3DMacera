@@ -30,7 +30,7 @@ function finalDay(date, collectedAt, change = () => {}) {
 }
 
 // Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30, talep 510 verir.
-function run(days, now, args, { broken = "" } = {}) {
+function run(days, now, args, { broken = "", epias = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
     for (const f of ["package.json", "src", "scripts"])
@@ -44,6 +44,9 @@ function run(days, now, args, { broken = "" } = {}) {
       globalThis.fetch = async (address) => {
         const url = new URL(address), q = url.searchParams, endpoint = url.pathname.split("/").at(-1);
         console.log("istek " + endpoint + " " + q.get("country") + " " + q.get("start") + " " + q.get("end"));
+        if (endpoint === "tickets") return new Response("TGT-deneme", { status: 201 });
+        const epias = ${JSON.stringify(epias)};
+        if (epias?.[endpoint]) return Response.json({ items: epias[endpoint] });
         if (endpoint === ${JSON.stringify(broken)}) return new Response("", { status: 503 });
         if (!["public_power", "cbet"].includes(endpoint)) return new Response("", { status: 404 });
         const data = [];
@@ -57,7 +60,7 @@ function run(days, now, args, { broken = "" } = {}) {
           attributes: { sign_convention: "positive = import" }, series: ids.map(id => ({ id, name: id })), data });
       };`);
     const r = spawnSync(process.execPath, ["--import", "./mock.mjs", "scripts/collect.mjs", ...args],
-      { cwd: root, encoding: "utf8", timeout: 20000, env: { ...process.env, EPIAS_USERNAME: "", EPIAS_PASSWORD: "", GITHUB_ACTIONS: "" } });
+      { cwd: root, encoding: "utf8", timeout: 20000, env: { ...process.env, EPIAS_USERNAME: epias ? "deneme" : "", EPIAS_PASSWORD: epias ? "deneme" : "", GITHUB_ACTIONS: "" } });
     const read = (date) => JSON.parse(readFileSync(join(dir, `${date}.json`), "utf8"));
     let index = null;
     try { index = JSON.parse(readFileSync(join(root, "public/data/index.json"), "utf8")); } catch {}
@@ -132,6 +135,22 @@ test("Kaynağın artık vermediği komşunun ticareti silinmez", () => {
   const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z", (d) => { d.zones.DE.trade.partners.PL = row(3); })];
   const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=energy-charts"]);
   assert.deepEqual(r.days["2026-02-10"].zones.DE.trade.partners, { AT: row(20), PL: row(3) });
+});
+
+test("Türkiye'nin rüzgâr tahmininde kaynağın artık vermediği adım silinmez", () => {
+  const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z", (d) => {
+    Object.assign(d.zones.TR, { forecast: { wind: row(9), windActual: row(8) }, forecastType: "ritm" });
+  })];
+  const hours = Array.from({ length: 24 }, (_, h) => `2026-02-10T${String(h).padStart(2, "0")}:00:00+03:00`);
+  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=epias"], { epias: {
+    "realtime-generation": hours.map((date, h) => ({ date, hour: `${h}:00`, naturalGas: 200 })),
+    "realtime-consumption": hours.map((date, h) => ({ date, time: `${h}:00`, consumption: 700 })),
+    "res-generation-and-forecast": hours.slice(0, 23).map((date) => ({ date, forecast: 20, generation: 21 })),
+  } });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const { generation, demand, forecast } = r.days["2026-02-10"].zones.TR;
+  assert.deepEqual([generation.gas[95], demand[95]], [200, 700]);
+  assert.deepEqual(forecast, { wind: [...Array(92).fill(20), 9, 9, 9, 9], windActual: [...Array(92).fill(21), 8, 8, 8, 8] });
 });
 
 test("Dizinde yalnız kesinleşmiş günün toplanma zamanı bulunur", () => {

@@ -567,6 +567,9 @@ async function collectDay(date, options) {
         }
         for (const key of ["eur", "try"]) fillMissing(fresh.price?.[key], before.price?.[key]);
         fillMissing(fresh.trade?.net, before.trade?.net);
+        if (fresh.forecastType === before.forecastType) {
+          for (const [key, values] of Object.entries(before.forecast || {})) fillMissing(fresh.forecast?.[key], values);
+        }
         // Yeniden toplamada kaynağın artık vermediği komşu ya da adım da silinmez.
         if (options.span && fresh.trade?.kind === before.trade?.kind) {
           for (const [partner, values] of Object.entries(before.trade?.partners || {})) {
