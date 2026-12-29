@@ -342,6 +342,7 @@ async function init() {
       if (source.statement) footer.append(` (${source.statement})`);
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
+    if (sources.some((source) => source.id === "entsoe" && source.zones?.some((zone) => zone === "NL" || zone === "CH"))) footer.append(`${t.entsoeCoverage}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
     if (day.meta.toppedUpAt) footer.append(`${t.toppedUp}: ${fmt.stamp.format(Date.parse(day.meta.toppedUpAt))}. `);
     footer.append(`${t.boundaries}. ${t.flagsCredit}.`);

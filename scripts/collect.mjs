@@ -532,7 +532,10 @@ async function collectDay(date, options) {
       continue;
     }
     problems.push(...result.problems);
-    const covered = Object.keys(result.zones);
+    // Önceki kaynaktan toplanmış günde, ENTSO-E'nin eksik kapsamla yayımladığı ülkeler yeniden toplamada değiştirilmez.
+    const kept = options.span && source === "entsoe"
+      ? entsoe.PARTIAL.filter((zone) => zones[zone] && attribution.get("energy-charts")?.zones?.includes(zone) && !attribution.get(source)?.zones?.includes(zone)) : [];
+    const covered = Object.keys(result.zones).filter((zone) => !kept.includes(zone));
     // Kaynak hiç veri döndürmediyse dosyadaki eski verisi silinmez.
     if (covered.length === 0) {
       problems.push(`${source}: hiç ülke verisi alınamadı; dosyadaki önceki veri korundu`);
@@ -780,7 +783,7 @@ const options = {
 const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
 // Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir, birkaç dakikayı geçmez.
 const patches = finalize > 0 && !pending.length ? patchDays(finalize) : [];
-// Yeni gün ve eksik tamamlama önce gelir; yeniden toplama başka iş yokken yapılır (yaklaşık 15 dakika).
+// Yeni gün ve eksik tamamlama önce gelir; yeniden toplama başka iş yokken yapılır (yaklaşık 10 dakika).
 const renewals = finalize > 0 && !pending.length && !patches.length ? renewDays() : [];
 const todayDate = turkeyDate(Date.now());
 const yesterdayDate = turkeyDate(startOf(todayDate) - DAY_MS / 2);

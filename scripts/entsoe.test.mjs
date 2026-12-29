@@ -49,6 +49,41 @@ test("Üretim: gün içinde bildirilen alt türlerden biri eksikse kısmi toplam
   assert.deepEqual(entsoe.convertGeneration(doc, "DE", fields, start, 4, 15).generation.wind, [17, 17, null, null]);
 });
 
+test("Üretim: tür o adımda yalnız tüketim bildiriyorsa üretimi sıfırdır", () => {
+  const doc = entsoe.parse(xml("A75", [
+    { psr: "B12", to: 60, points: [[1, 5]] },
+    { psr: "B10", to: 15, points: [[1, 40]] },
+    { psr: "B10", consumption: true, from: 15, to: 60, points: [[1, 900]] },
+    { psr: "B05", to: 30, points: [[1, 70]] },
+    { psr: "B05", consumption: true, from: 30, to: 60, points: [[1, 8]] },
+  ]), "A75");
+  const { generation } = entsoe.convertGeneration(doc, "DE", fields, start, 4, 15);
+  assert.deepEqual(generation.hydro, [45, 5, 5, 5]);
+  assert.deepEqual(generation.coal, [70, 70, 0, 0]);
+});
+
+test("Üretim: depolama iki yönde de bildirilmediyse sınıfın kalan türleri yazılır; tek başına depolama ve başka eksik tür boş kalır", () => {
+  const doc = entsoe.parse(xml("A75", [
+    { psr: "B12", to: 45, points: [[1, 5]] },
+    { psr: "B10", to: 15, points: [[1, 40]] },
+    { psr: "B25", to: 15, points: [[1, 30]] },
+  ]), "A75");
+  const { generation, notes } = entsoe.convertGeneration(doc, "DE", fields, start, 4, 15);
+  assert.deepEqual(generation.hydro, [45, 5, 5, null]);
+  assert.deepEqual(generation.other, [30, null, null, null]);
+  assert.match(notes.join(), /2 adımda depolama/);
+});
+
+test("Üretim: İrlanda'nın hep sıfır yayımlanan güneşi alınmaz, sıfırdan farklı değer gelirse alınır", () => {
+  const read = (area, value) => entsoe.convertGeneration(entsoe.parse(xml("A75", [
+    { psr: "B04", area: entsoe.EIC[area], to: 60, points: [[1, 100]] }, { psr: "B16", area: entsoe.EIC[area], to: 60, points: [[1, 0], [3, value]] },
+    { psr: "B16", area: entsoe.EIC[area], consumption: true, to: 60, points: [[1, 0]] },
+  ]), "A75"), area, fields, start, 4, 15).generation.solar;
+  assert.deepEqual(read("IE", 0), [null, null, null, null]);
+  assert.deepEqual(read("IE", 12), [0, 0, 12, 12]);
+  assert.deepEqual(read("DE", 0), [0, 0, 0, 0]);
+});
+
 test("Üretim: yazılı noktalı eğride (A01) atlanan nokta boş kalır, istenen aralığın dışı alınmaz", () => {
   const doc = entsoe.parse(xml("A75", [{ psr: "B14", curve: "A01", from: -30, to: 60, points: [[1, 1], [2, 2], [3, 3], [5, 5], [6, 6]] }]), "A75");
   assert.deepEqual(entsoe.convertGeneration(doc, "DE", fields, start, 4, 15).generation.nuclear, [3, null, 5, 6]);

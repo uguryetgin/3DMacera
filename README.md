@@ -64,8 +64,8 @@ npm run geo                          # public/geo/countries.json (ülke sınırl
 npm run sample                       # public/data/sample-day.json (örnek gün)
 ```
 
-Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniye bekler. Üretim ve talep yaklaşık
-15 dakika, tahmin ve ticaretle birlikte bir gün yaklaşık 45 dakika sürer. Gün listesi (`public/data/index.json`)
+Toplayıcı, kaynağın hız sınırının altında kalmak için aynı anda en çok altı istek gönderir. Üretim, talep, tahmin
+ve ticaretle birlikte bir gün yaklaşık 8 dakika sürer (29.12.2026'da ölçüldü; ENTSO-E'nin yanıt hızına bağlıdır). Gün listesi (`public/data/index.json`)
 her derlemede klasördeki dosyalardan yeniden kurulur ve depoda tutulmaz. Adrese `?day=2026-12-04` eklenerek
 belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 
@@ -96,7 +96,7 @@ Bütün iş akışları, sırada beklemiş olsalar bile, başladıkları andaki 
 
 **`.github/workflows/finalize.yml`** ("Geçmiş günleri kesinleştir") saatte bir çalışır. Son 7 günden bitmiş
 olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olarak toplar ve her birini ayrı ayrı depoya
-kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının hız sınırı yüzünden 45 dakika
+kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının yanıt hızına göre yaklaşık 10 dakika
 kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başlatır; böylece gün hemen siteye girer.
 
 Kesinleşmiş günde sonradan yayımlanan veri de eklenir: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
@@ -118,7 +118,7 @@ Kaynaklar ilk yayımladıkları değeri günler sonra da düzeltebiliyor (Aralı
 bazı yanlış sıfırlar). Bu yüzden kesinleşmiş her gün, bitiminden **3 ve 14 gün** sonra birer kez yeniden toplanır:
 üretim, talep ve ticaret kaynağın güncel değeriyle değiştirilir; kaynağın artık vermediği değer, tahmin ve fiyat
 korunur. Avrupa yanıtı eksikse gün değişmez ve yedi gün boyunca yeniden denenir. Sırası gelen günler tek aralıkla
-istenir; günlük iş yaklaşık 15 dakika sürer. Elle: Actions → "Geçmiş günleri kesinleştir" → `renew` alanı.
+istenir; günlük iş yaklaşık 10 dakika sürer. Elle: Actions → "Geçmiş günleri kesinleştir" → `renew` alanı.
 
 Süren günde yayımlanabilir bölgelerinin fiyatı eksik kalan ülkelerin (ör. Belçika, İsviçre; kaynak bazı bölgeleri
 gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca bu bölgeler için yeniden denenir.
@@ -211,6 +211,11 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 - `zones.<ülke>.price.eur` (EUR/MWh): gün öncesi piyasa fiyatı; çok bölgeli ülkelerde bölgelerin ortalaması,
   bölgeler `price.zones` altında. Türkiye'de `price.try` TL/MWh karşılığıdır.
 - Değeri olmayan adım `null` yazılır; dosyada hiç bulunmayan ülkenin verisi yoktur.
+- ENTSO-E'de Hollanda'nın rüzgâr, güneş, "Diğer" ve tüketimi ile İsviçre'nin güneş ve tüketimi eksik kapsamlı görünür
+  (14–27 Aralık 2026'da önceki kaynağın belirgin altında). Değerler olduğu gibi yazılır, sayfa altında not vardır.
+- İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için alınmaz, boş bırakılır.
+- Pompaj ve batarya net bildirilir: yalnız tüketim yazılan adımda üretim sıfırdır; iki yön de yazılmamışsa çalışmıyor
+  sayılır ve toplam kalan türlerden kurulur.
 - Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
 
 ## Güvenlik ve gizlilik

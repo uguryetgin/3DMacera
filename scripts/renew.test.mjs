@@ -129,6 +129,20 @@ test("Yeniden toplama yanlış sıfırı değiştirir; kaynakta olmayan değer, 
   assert.equal(r.index.collected["2026-02-12"], "2026-02-12T23:30:00Z");
 });
 
+test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E değeriyle değiştirilmez", () => {
+  const old = finalDay("2026-02-10", "2026-02-10T23:30:00Z");
+  const own = finalDay("2026-02-11", "2026-02-11T23:30:00Z", (day) => { day.meta.attribution[0].id = "entsoe"; });
+  const r = run([old, own], "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  for (const zone of ["NL", "CH"]) {
+    assert.deepEqual(r.days["2026-02-10"].zones[zone], old.zones[zone]);
+    assert.deepEqual(r.days["2026-02-11"].zones[zone].demand, row(510));
+  }
+  assert.deepEqual(r.days["2026-02-10"].zones.DE.demand, row(510));
+  const zones = r.days["2026-02-10"].meta.attribution.find((entry) => entry.id === "entsoe").zones;
+  assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
+});
+
 test("Kaynak kesintisinde ve ticaret alınamadığında gün değişmez, elle istenen iş başarısız olur", () => {
   for (const broken of ["A75", "A09"]) {
     const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z")];

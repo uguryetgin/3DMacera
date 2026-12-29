@@ -40,6 +40,15 @@ const CLASSES = {
 };
 const CLASS_OF = new Map(Object.entries(CLASSES).flatMap(([id, codes]) => codes.map((code) => [code, id])));
 
+// Pompaj ve batarya net bildirilir: üretirken üretim, çekerken tüketim serisinde görünür, çalışmazken ikisi de yazılmaz
+// (sıfır hiç yayımlanmaz).
+const STORAGE = new Set(["B10", "B25"]);
+// Kaynağın gerçekte olan üretimi hep sıfır yayımladığı türler. Sıfırdan farklı değer gelene kadar alınmaz.
+const FALSE_ZEROS = { IE: ["B16"] };
+
+// ENTSO-E'de üretimi ya da talebi eksik kapsamla yayımlanan ülkeler (14–27 Aralık 2026 karşılaştırması)
+export const PARTIAL = ["CH", "NL"];
+
 const DOCUMENTS = {
   A75: (area) => ({ processType: "A16", in_Domain: area }),
   A65: (area) => ({ processType: "A16", outBiddingZone_Domain: area }),
@@ -108,34 +117,47 @@ const check = (condition) => { if (!condition) throw new Error("belgedeki bölge
 const rounded = (values) => values.map((value) => (value == null ? null : Math.round(value)));
 
 // Sınıf toplamı, o gün değer bildirilen bütün alt türler adımda varsa yazılır. Yayımlanmayan tür boş kalır.
-function sumClasses(series, classes, startMs, steps, stepMinutes) {
+// consumption: aynı türlerin tüketim serileri. Yalnız tüketim bildirilen adımda türün üretimi sıfırdır.
+function sumClasses(series, classes, startMs, steps, stepMinutes, consumption = []) {
   const grids = new Map();
-  for (const psr of new Set(series.map((s) => s.psr))) {
-    const grid = toGrid(series.filter((s) => s.psr === psr), startMs, steps, stepMinutes);
+  for (const psr of new Set([...series, ...consumption].map((s) => s.psr))) {
+    const used = toGrid(consumption.filter((s) => s.psr === psr), startMs, steps, stepMinutes);
+    const grid = toGrid(series.filter((s) => s.psr === psr), startMs, steps, stepMinutes).map((v, i) => v ?? (used[i] == null ? null : 0));
     if (grid.some((v) => v != null)) grids.set(psr, grid);
   }
   let negative = 0;
+  const idle = new Set();
   const sums = Object.fromEntries(classes.map((id) => {
-    const parts = [...grids].filter(([psr]) => (CLASS_OF.get(psr) ?? "other") === id).map(([, grid]) => grid);
+    const parts = [...grids].filter(([psr]) => (CLASS_OF.get(psr) ?? "other") === id);
+    const steady = parts.filter(([psr]) => !STORAGE.has(psr));
     return [id, Array.from({ length: steps }, (_, i) => {
-      if (!parts.length || parts.some((grid) => grid[i] == null)) return null;
-      negative += parts.filter((grid) => grid[i] < 0).length;
-      return Math.round(parts.reduce((total, grid) => total + Math.max(0, grid[i]), 0));
+      const present = parts.filter(([, grid]) => grid[i] != null);
+      if (!present.length || steady.some(([, grid]) => grid[i] == null)) return null;
+      if (present.length < parts.length) {
+        if (!steady.length) return null;
+        idle.add(i);
+      }
+      negative += present.filter(([, grid]) => grid[i] < 0).length;
+      return Math.round(present.reduce((total, [, grid]) => total + Math.max(0, grid[i]), 0));
     })];
   }));
-  return { sums, negative, unknown: [...grids.keys()].filter((psr) => !CLASS_OF.has(psr)) };
+  return { sums, negative, idle: idle.size, unknown: [...grids.keys()].filter((psr) => !CLASS_OF.has(psr)) };
 }
 
 export function convertGeneration(document, zone, sourceIds, startMs, steps, stepMinutes) {
   if (document.none) return { generation: null, resolutionMinutes: null, notes: [] };
-  // "outBiddingZone" taşıyan seri tüketimdir (pompaj), üretime katılmaz.
-  const series = document.series.filter((s) => s.to != null);
-  check(series.every((s) => s.to === EIC[zone]));
-  const { sums, negative, unknown } = sumClasses(series, sourceIds, startMs, steps, stepMinutes);
+  // "outBiddingZone" taşıyan seri tüketimdir (pompaj, durmuş santral), üretime katılmaz.
+  const falseZeros = (FALSE_ZEROS[zone] ?? []).filter((psr) =>
+    document.series.every((s) => s.psr !== psr || s.values.every(([, , value]) => value === 0)));
+  const series = document.series.filter((s) => s.to != null && !falseZeros.includes(s.psr));
+  const consumption = document.series.filter((s) => s.to == null && !falseZeros.includes(s.psr));
+  check(series.every((s) => s.to === EIC[zone]) && consumption.every((s) => s.from === EIC[zone]));
+  const { sums, negative, idle, unknown } = sumClasses(series, sourceIds, startMs, steps, stepMinutes, consumption);
   const notes = unknown.map((psr) => `tanınmayan üretim kodu "other" sayıldı: ${psr}`);
   if (negative) notes.push(`${negative} negatif üretim değeri sıfır sayıldı`);
+  if (idle) notes.push(`${idle} adımda depolama iki yönde de bildirilmedi, çalışmıyor sayıldı`);
   const filled = Array.from({ length: steps }, (_, i) => Object.values(sums).some((row) => row[i] != null)).filter(Boolean).length;
-  if (!filled) return { generation: null, resolutionMinutes: null, notes };
+  if (!filled || !series.length) return { generation: null, resolutionMinutes: null, notes };
   if (filled < steps) notes.push(`${steps - filled}/${steps} adımda veri yok`);
   return { generation: sums, resolutionMinutes: Math.min(...series.map((s) => s.minutes)), notes };
 }
