@@ -218,6 +218,10 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
   güneş ülkenin kendi tahmininin yüzde 14 ve 13'ünde kaldı, güneş öğlen de sıfır yazdı, talep iletim işletmecisinin
   sitesindeki değerin belirgin altındaydı. Hidro, kömür, tahmin ve ticaret yazılır.
 - Kıbrıs'ın üretimi iletim işletmecisinin sitesindekinin yaklaşık yüzde 80'idir; olduğu gibi yazılır, sayfa altında not vardır.
+- Arnavutluk'ta üretim ve planlanan net ithalatın toplamı tüketimden günde ortalama 120 ila 405 MW düşüktür (14–28 Aralık
+  2026). Nedeni doğrulanamadı; değerler olduğu gibi yazılır, sayfa altında not vardır.
+- Litvanya güneşi ve Letonya rüzgârı gün öncesi tahminin belirgin altındadır (yüzde 23 ve 68), ama iletim
+  işletmecilerinin yayımladığı gerçekleşen değerlerle örtüşür; fark tahmindedir.
 - İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için alınmaz, boş bırakılır.
 - Pompaj ve batarya net bildirilir: yalnız tüketim yazılan adımda üretim sıfırdır; iki yön de yazılmamışsa çalışmıyor
   sayılır ve toplam kalan türlerden kurulur.
