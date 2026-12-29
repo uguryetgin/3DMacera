@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-test("Servis kesintisi üç istekte durur, geçici gün değişmez ve iş başarısız olur", () => {
+test("Servis kesintisi kısa sürede durur, geçici gün değişmez ve iş başarısız olur", () => {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
     for (const f of ["package.json", "src", "scripts"])
@@ -20,9 +20,10 @@ test("Servis kesintisi üç istekte durur, geçici gün değişmez ve iş başar
       globalThis.fetch = async () => { console.log("503-test"); return new Response("", { status: 503 }); };
     `);
     const r = spawnSync(process.execPath, ["--import", "./mock.mjs", "scripts/collect.mjs", "--finalize=1",
-      "--source=energy-charts"], { cwd: root, encoding: "utf8", timeout: 10000 });
+      "--source=entsoe"], { cwd: root, encoding: "utf8", timeout: 10000, env: { ...process.env, ENTSOE_TOKEN: "gizli-anahtar" } });
     assert.equal(r.status, 1, r.stderr);
-    assert.equal(r.stdout.match(/503-test/g)?.length, 3);
+    assert.ok(r.stdout.match(/503-test/g)?.length <= 12, r.stdout);
+    assert.doesNotMatch(r.stdout + r.stderr, /gizli-anahtar/);
     assert.equal(readFileSync(file, "utf8"), old);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

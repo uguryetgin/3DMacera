@@ -1,19 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {convertPublicPower} from "./lib/energy-charts.mjs";
 import {reconcile, fillGeneration, generationSteps} from "./lib/generation.mjs";
 const fields = ["hydro", "wind", "gas", "coal", "nuclear", "solar", "other"];
-test("Yayımlanmayan grup boş, açık sıfır geçerli ve eksik bileşen kısmi toplam yaratmaz",()=>{
- const j={license:"CC BY 4.0",unit:"MW",interval_minutes:15,
- series:["wind_onshore","wind_offshore","fossil_gas"].map(id=>({id})),
- data:[{timestamp:"2026-12-06T00:00Z",values:{wind_onshore:0,wind_offshore:0,fossil_gas:10}},
- {timestamp:"2026-12-06T00:15Z",values:{wind_onshore:5,fossil_gas:0}}]};
- const {zone}=convertPublicPower(j,fields,Date.parse(j.data[0].timestamp),2,15);
- assert.equal(generationSteps(zone.generation),2);
- assert.deepEqual(zone.generation.wind,[0,null]);
- assert.deepEqual(zone.generation.coal,[null,null]);
- assert.deepEqual(zone.generation.gas,[10,0]);
-});
 test("Mevcut veriye ve sıfıra dokunmadan yalnız boş yakıtı tamamlar",()=>{
  const a={gas:[null,0,3], wind:[1,1,1]}, b={gas:[2,8,9]};
  assert.equal(fillGeneration(a,b),1);

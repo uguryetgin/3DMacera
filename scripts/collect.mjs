@@ -1,6 +1,6 @@
 // Günlük veriyi dört kaynaktan toplar ve tek bir gün dosyasında birleştirir:
-//  - energy-charts: Avrupa ülkeleri (energy-charts.info, Fraunhofer ISE; CC BY 4.0). Her yanıtın lisans
-//    alanı denetlenir, uymayan veri dosyaya yazılmaz. Danimarka'nın fiyatı da buradan (SMARD, CC BY 4.0).
+//  - entsoe: Avrupa ülkeleri (ENTSO-E Şeffaflık Platformu). ENTSOE_TOKEN ortam değişkenini ister. Gün öncesi
+//    fiyatlar bu kaynakla birlikte, doğrudan SMARD'dan alınır (CC BY 4.0; Danimarka'nın fiyatı da oradan).
 //  - epias: Türkiye (EPİAŞ Şeffaflık Platformu). EPIAS_USERNAME ve EPIAS_PASSWORD ortam değişkenlerini
 //    ister; bunlar tanımlı değilse bu kaynak atlanır.
 //  - energinet: Danimarka üretimi, talebi ve sınır akışı (Energi Data Service; CC BY 4.0).
@@ -15,7 +15,7 @@
 //   --finalize=N     son N günden, bitmiş olup dosyası kesinleşmemiş olanlar (--max=M ile en çok M gün)
 //   --pending=N      hiçbir şey toplamaz; son N günden kesinleştirilecek ya da tamamlanacak gün sayısını yazar
 //                    (yayın iş akışı, gerekirse kesinleştirme iş akışını başlatmak için kullanır)
-//   --source=...     all ya da virgülle ayrılmış kaynaklar (energy-charts, epias, energinet, neso): yalnızca
+//   --source=...     all ya da virgülle ayrılmış kaynaklar (entsoe, epias, energinet, neso): yalnızca
 //                    bunlar güncellenir, diğerlerinin verisi korunur
 //   --extras=...     on | off | auto: tahmin ve ticaret. "auto" bunları günde bir kez çeker, sonraki
 //                    çalıştırmalarda dosyadaki değerleri korur (--no-extras, off ile aynıdır)
@@ -33,18 +33,17 @@
 import { reconcile, unmark, generationSteps, fillGeneration } from "./lib/generation.mjs";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { SOURCES, ZONES } from "../src/config.js";
-import {
-  convertPublicPower, convertForecast, convertTrade, convertPrice, BIDDING_ZONES, PUBLISHABLE_PRICE_ZONES,
-} from "./lib/energy-charts.mjs";
+import * as entsoe from "./lib/entsoe.mjs";
+import * as smard from "./lib/smard.mjs";
 import * as epias from "./lib/epias.mjs";
 import * as energinet from "./lib/energinet.mjs";
 import * as neso from "./lib/neso.mjs";
 
-const API = "https://api.energy-charts.info/v2";
 const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
 const STEP_MINUTES = 15;
 const STEPS = (24 * 60) / STEP_MINUTES;
-const SPACING_MS = 31000; // hız sınırı: uç nokta başına dakikada 2 istek
+const PARALLEL = 6; // aynı anda en çok bu kadar istek
+const SPACING_MS = 200; // ENTSO-E'nin sınırı dakikada 400 istektir; iki istek arasında en az bu kadar beklenir
 // Gün dosyasının içerik sürümü. Yeni bir veri türü eklendiğinde artırılır; eski sürümle kesinleşmiş son
 // günler --finalize ile yeniden toplanır. 2: gün öncesi fiyatlar. 3: Danimarka ve Büyük Britanya.
 const DATA_VERSION = 3;
@@ -67,25 +66,14 @@ const RENEW_TRY_DAYS = 7;
 const RENEW_SPAN_DAYS = 31; // tek istekte en çok bu kadar günlük aralık istenir
 const turkeyDate = (ms) => new Date(ms + TURKEY_OFFSET_MS).toISOString().slice(0, 10);
 const startOf = (date) => Date.parse(`${date}T00:00:00Z`) - TURKEY_OFFSET_MS;
-const API_CODE = {}; // Energy-Charts'ın farklı kod kullandığı ülkeler için: { ÜLKE: "kod" }
-// Üretimi bu kaynaktan alınmayan ülkeler:
-//  TR: kaynakta yok; EPİAŞ'tan gelir.
-//  GB: kaynağın "uk" verisi yalnızca birkaç yüz MW'lık bir bölümü kapsıyor ve talep içermiyor
-//      (Aralık 2026'da denetlendi); NESO'dan gelir.
-//  DK: kaynak bu günler için üretim verisi vermiyor; Energinet'ten gelir (fiyatı yine bu kaynaktan).
+// Üretimi ve talebi kendi ulusal kaynağından gelen ülkeler (Danimarka'nın fiyatı yine SMARD'dan)
 const NOT_COVERED = new Set(["TR", "GB", "DK"]);
-// Hangi ülke hangi kaynaktan gelir: burada sayılmayan her ülke energy-charts'a aittir.
+// Hangi ülke hangi kaynaktan gelir: burada sayılmayan her ülke entsoe'ye aittir.
 const OWNED = { epias: ["TR"], energinet: ["DK"], neso: ["GB"] };
-const ALL_SOURCES = ["energy-charts", "epias", "energinet", "neso"];
-const ownerOf = (zone) => Object.keys(OWNED).find((source) => OWNED[source].includes(zone)) || "energy-charts";
+const ALL_SOURCES = ["entsoe", "epias", "energinet", "neso"];
+const ownerOf = (zone) => Object.keys(OWNED).find((source) => OWNED[source].includes(zone)) || "entsoe";
 const ATTRIBUTION = {
-  "energy-charts": {
-    id: "energy-charts",
-    name: "Energy-Charts (Fraunhofer ISE)",
-    url: "https://www.energy-charts.info",
-    license: "CC BY 4.0",
-    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-  },
+  entsoe: { id: "entsoe", name: "ENTSO-E Transparency Platform", url: "https://transparency.entsoe.eu" },
   epias: { id: "epias", name: "EPİAŞ Şeffaflık Platformu", url: "https://seffaflik.epias.com.tr" },
   energinet: {
     id: "energinet",
@@ -103,7 +91,7 @@ const ATTRIBUTION = {
     // Lisansın istediği kaynak ifadesi, aynen
     statement: "Supported by National Energy SO Open Data",
   },
-  // Energy-Charts'ın yayımlanabilir fiyat verisinin kaynağı
+  // Gün öncesi fiyatlar
   smard: {
     id: "smard",
     name: "Bundesnetzagentur | SMARD.de",
@@ -118,187 +106,181 @@ const dayFile = (date) => new URL(`public/data/days/${date}.json`, root);
 const sourceIds = SOURCES.map((s) => s.id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isoMinute = (ms) => new Date(ms).toISOString().slice(0, 16) + "Z";
-const codeOf = (zone) => API_CODE[zone] || zone.toLowerCase();
 // GitHub Actions'ta çalışırken özet ve notlar iş akışı sayfasında "annotation" olarak da görünür.
 const annotate = (level, message) => {
   if (process.env.GITHUB_ACTIONS === "true") console.log(`::${level}::${String(message).replace(/\r?\n/g, " ")}`);
 };
 
-// Hız sınırı uç nokta başına ayrıdır; her uç nokta için son istek zamanı tutulur.
-// Dönüş: { body } | { missing: true } (kaynakta veri yok) | { error }
-const lastRequestAt = {};
-// Servisin tamamı arızalıyken aynı hatayı her ülke için dakikalarca tekrarlama.
-// Bir sonraki saatlik çalışmada sayaç sıfırdan başlar. Diğer kaynaklar bağımsızdır.
-let failures = 0, unavailable = false;
-async function request(endpoint, query) {
-  const url = `${API}/${endpoint}?${query}`;
+// Bir ENTSO-E belgesini ister. Dönüş: { document } ya da { error }. Anahtar hiçbir iletiye yazılmaz.
+// Servisin tamamı arızalıyken aynı hatayı her ülke için dakikalarca tekrarlama: art arda beş istek sonuçsuz
+// kalırsa ya da anahtar kabul edilmezse kalanlar sorulmaz, sonraki saatlik çalışmada yeniden denenir.
+let failures = 0, unavailable = null, nextSlot = 0;
+async function slot() {
+  const wait = Math.max(0, nextSlot - Date.now());
+  nextSlot = Date.now() + wait + SPACING_MS;
+  if (wait) await sleep(wait);
+}
+async function requestEntsoe(type, areas, startMs, endMs) {
+  const token = process.env.ENTSOE_TOKEN;
   for (let attempt = 1; attempt <= 3; attempt++) {
-    if (unavailable) return { error: "servis beklemede" };
-    const wait = (lastRequestAt[endpoint] || 0) + SPACING_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    if (unavailable) return { error: "servis beklemede" };
-    lastRequestAt[endpoint] = Date.now();
+    await slot();
+    if (unavailable) return { error: unavailable, waiting: true };
+    let problem;
     try {
-      const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(25000) });
+      const response = await fetch(entsoe.url(type, areas, startMs, endMs, token), { signal: AbortSignal.timeout(60000) });
+      const body = await response.text();
+      if (response.status === 401 || response.status === 403) {
+        unavailable = `ENTSO-E anahtarı kabul edilmedi (HTTP ${response.status})`;
+        return { error: unavailable };
+      }
       if (response.status === 429) {
-        const delay = response.headers.get("retry-after");
-        const seconds = delay && /^\d+$/.test(delay) ? Number(delay)
-          : delay && Number.isFinite(Date.parse(delay)) ? Math.ceil((Date.parse(delay) - Date.now()) / 1000) : 60;
-        if (attempt === 3 || seconds > 120) {
-          unavailable = true;
-          return { error: "HTTP 429, sonraki çalışma beklenecek" };
+        problem = "HTTP 429";
+        await sleep(60000);
+      } else if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
+      else {
+        // Reddedilen istek de (HTTP 400) nedenini aynı belge türüyle bildirir; yinelemek sonucu değiştirmez.
+        failures = 0;
+        try {
+          return { document: entsoe.parse(body, type) };
+        } catch (error) {
+          return { error: response.ok ? error.message : `HTTP ${response.status}, ${error.message}` };
         }
-        lastRequestAt[endpoint] += Math.max(0, (seconds + 1) * 1000 - SPACING_MS);
-        continue;
       }
-      if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
-      if (response.status === 404) { failures = 0; return { missing: true }; }
-      if (!response.ok) return { error: `HTTP ${response.status}` };
-      const body = await response.json();
-      failures = 0;
-      return { body };
     } catch (error) {
-      if (++failures >= 3) {
-        unavailable = true;
-        return { error: `${error.message}, art arda üç hata, sonraki çalışmada yeniden denenecek` };
-      }
-      if (attempt === 3) return { error: error.message };
+      problem = error.name === "TimeoutError" ? "60 saniyede yanıt gelmedi" : error.message;
+      if (++failures >= 5) unavailable ??= "servis yanıt vermiyor, sonraki çalışmada yeniden denenecek";
+      else if (attempt < 3) await sleep(attempt * 3000);
     }
+    if (attempt === 3) return { error: String(problem).replaceAll(token, "…") };
   }
 }
 
+// İşleri aynı anda en çok PARALLEL tane olacak biçimde yürütür.
+async function inParallel(jobs) {
+  const queue = [...jobs];
+  await Promise.all(Array.from({ length: PARALLEL }, async () => {
+    while (queue.length) await queue.shift()();
+  }));
+}
+
+// Avrupa: ENTSO-E (üretim, talep, tahmin, ticaret) ve SMARD (gün öncesi fiyat).
 // priceRetry: tahmin ve ticaret istenmediğinde yalnızca fiyatı yeniden denenecek ülkeler (Set) ya da null.
 // onlyZones: yalnızca bu ülkelerin üretim ve talebi istenir (Set) ya da null (hepsi).
 // span: yeniden toplamada { startMs, endMs, responses }. Günler tek tek değil bu aralıkla bir kez istenir; yanıt
 // bellekte kalır, her gün kendi bölümünü okur. Üretim, talep ve ticaret alınır; tahmin yeniden istenmez.
-async function collectEnergyCharts(date, startMs, { refresh, extras, priceRetry = null, onlyZones = null, span = null }) {
-  const dayIsOver = startMs + 24 * 3600000 < Date.now();
-  const range = `start=${isoMinute(span?.startMs ?? startMs)}&end=${isoMinute((span?.endMs ?? startMs + DAY_MS) - 60000)}`;
-  const cacheDir = new URL(`.cache/energy-charts/${date}/`, root);
-  mkdirSync(cacheDir, { recursive: true });
+async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZones = null, span = null }) {
+  if (!process.env.ENTSOE_TOKEN) return { skipped: "ENTSOE_TOKEN ortam değişkeni tanımlı değil" };
+  const from = span?.startMs ?? startMs, to = span?.endMs ?? startMs + DAY_MS;
+  // Yarım kalan yanıtla gün kesinleşmez, bir sonraki çalışmada yeniden denenir. Tek bir ülkenin takılması günü
+  // süresiz bekletmesin diye bu, gün bittikten sonra bir gün sürer; eksiği sonra tamamlanır (TOP_UP_WINDOWS_H).
+  const strict = span !== null || Date.now() < startMs + 2 * DAY_MS;
+  const responses = span?.responses ?? new Map();
   const problems = [];
-
   let incomplete = false;
-  // Tamamlanmış günün ham yanıtı (ya da "veri yok" bilgisi) saklanır; yeniden çalıştırmada API'ye gidilmez.
-  async function load(name, endpoint, query) {
-    const file = new URL(`${name}.json`, cacheDir);
-    if (!span && !refresh && existsSync(file)) return JSON.parse(readFileSync(file));
-    const result = span?.responses.get(name) ?? await request(endpoint, `${query}&${range}`);
-    span?.responses.set(name, result);
-    if (result.error) {
-      incomplete = true;
-      if (result.error === "servis beklemede") return null;
-      problems.push(`${name}: alınamadı (${result.error})`);
+  const nameOf = (type, areas) => `${type} ${areas.join("<")}`;
+  async function load(type, ...areas) {
+    const name = nameOf(type, areas);
+    if (!responses.has(name)) responses.set(name, requestEntsoe(type, areas, from, to));
+    const { document, error, waiting } = await responses.get(name);
+    if (document) return document;
+    if (strict) incomplete = true;
+    if (!waiting) problems.push(`${name}: alınamadı (${error})`);
+    return null;
+  }
+  // Belge beklenen biçimde değilse o ülkenin o verisi atlanır, diğerleri sürer.
+  const convert = (zone, action) => {
+    try {
+      return action();
+    } catch (error) {
+      problems.push(`${zone}: ${error.message}`);
       return null;
     }
-    const value = result.missing ? { none: true } : result.body;
-    if (dayIsOver && !span) writeFileSync(file, JSON.stringify(value));
-    return value;
-  }
-
-  // Aralıklı istekte üretim ve ticaret ayrı uç noktalardır; yanıtlar aynı anda, birer sırayla alınır.
-  if (span && span.responses.size === 0) {
-    const codes = Object.values(ZONES).sort().filter((zone) => !NOT_COVERED.has(zone)).map(codeOf);
-    const lane = async (suffix, endpoint) => {
-      for (const code of codes) await load(code + suffix, endpoint, `country=${code}`);
-    };
-    await Promise.all([lane("", "public_power"), lane(".cbet", "cbet")]);
-    problems.length = 0; // aynı notlar aşağıda, günün kendi okumasında yeniden yazılır
-  }
+  };
 
   // 1) Üretim ve talep
   const zones = {};
-  const has = {}; // ülkenin hangi üretim serileri var (tahmin isteklerini belirler)
-  for (const zone of Object.values(ZONES).sort()) {
-    if (NOT_COVERED.has(zone) || (onlyZones && !onlyZones.has(zone))) continue;
-    const body = await load(codeOf(zone), "public_power", `country=${codeOf(zone)}`);
-    if (!body || body.none) {
-      if (body?.none) problems.push(`${zone}: kaynakta bu gün için üretim verisi yok`);
-      console.log(`  ${zone}  üretim yok`);
-      continue;
+  const wanted = Object.values(ZONES).sort().filter((zone) => !NOT_COVERED.has(zone) && (!onlyZones || onlyZones.has(zone)));
+  await inParallel(wanted.map((zone) => async () => {
+    const [production, load_] = await Promise.all([load("A75", zone), load("A65", zone)]);
+    const made = production && convert(zone, () => entsoe.convertGeneration(production, zone, sourceIds, startMs, STEPS, STEP_MINUTES));
+    const demand = load_ && convert(zone, () => entsoe.convertLoad(load_, zone, startMs, STEPS, STEP_MINUTES));
+    for (const note of made?.notes || []) problems.push(`${zone}: ${note}`);
+    if (production && !made?.generation) problems.push(`${zone}: kaynakta bu gün için üretim verisi yok`);
+    const nulls = () => new Array(STEPS).fill(null);
+    if (made?.generation || demand?.some((v) => v != null)) {
+      zones[zone] = { generation: made?.generation ?? Object.fromEntries(sourceIds.map((id) => [id, nulls()])),
+        demand: demand ?? nulls(), resolutionMinutes: made?.resolutionMinutes ?? null };
     }
-    const { zone: converted, notes } = convertPublicPower(body, sourceIds, startMs, STEPS, STEP_MINUTES);
-    for (const note of notes) problems.push(`${zone}: ${note}`);
-    if (converted) {
-      zones[zone] = converted;
-      has[zone] = new Set(body.series.map((s) => s.id));
-    }
-    console.log(`  ${zone}  üretim ${converted ? `${converted.resolutionMinutes} dk` : "kullanılamadı"}${notes.length ? "  — " + notes.join("; ") : ""}`);
-  }
+    console.log(`  ${zone}  üretim ${made?.generation ? `${made.resolutionMinutes} dk` : "yok"}, talep ${filledSteps(demand)}/${STEPS}`);
+  }));
 
-  // 2) Tahmin ve ticaret: ayrı uç noktalar olduğu için aynı anda yürür.
-  async function forecasts() {
-    for (const zone of Object.keys(zones)) {
-      const responses = {};
-      for (const type of ["wind_onshore", "wind_offshore", "solar"]) {
-        if (!has[zone].has(type)) continue;
-        const code = codeOf(zone);
-        const body = await load(`${code}.fc-${type}`, "public_power_forecast", `country=${code}&production_type=${type}&forecast_type=day-ahead`);
-        responses[type] = body && !body.none ? body : null;
-      }
-      const { forecast, notes } = convertForecast(responses, startMs, STEPS, STEP_MINUTES);
-      for (const note of notes) problems.push(`${zone}: ${note}`);
-      if (forecast) Object.assign(zones[zone], { forecast, forecastType: "day-ahead" });
-      console.log(`  ${zone}  tahmin ${forecast ? Object.keys(forecast).join("+") : "yok"}`);
-    }
-  }
+  // Kaynak hiç yanıt vermediyse gerisi sorulmaz.
+  if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
+
+  // 2) Tahmin ve ticaret
+  const forecasts = () => Object.keys(zones).map((zone) => async () => {
+    const document = await load("A69", zone);
+    const forecast = document && convert(zone, () => entsoe.convertForecast(document, zone, startMs, STEPS, STEP_MINUTES));
+    if (forecast) Object.assign(zones[zone], { forecast, forecastType: "day-ahead" });
+    console.log(`  ${zone}  tahmin ${forecast ? Object.keys(forecast).join("+") : "yok"}`);
+  });
   async function trades() {
+    const flows = new Map();
+    const directions = new Map(); // aynı sınır iki ülkede de geçer, bir kez istenir
+    for (const zone of Object.keys(zones)) for (const partner of entsoe.PARTNERS[zone]) for (const [a, b] of entsoe.borderPairs(zone, partner))
+      for (const pair of [[a, b], [b, a]]) directions.set(pair.join("<"), pair);
+    await inParallel([...directions].map(([name, pair]) => async () => { flows.set(name, await load("A09", ...pair)); }));
     for (const zone of Object.keys(zones)) {
-      const body = await load(`${codeOf(zone)}.cbet`, "cbet", `country=${codeOf(zone)}`);
-      if (!body || body.none) {
-        console.log(`  ${zone}  ticaret yok`);
-        continue;
-      }
-      const { trade, notes } = convertTrade(body, startMs, STEPS, STEP_MINUTES);
-      for (const note of notes) problems.push(`${zone}: ${note}`);
-      if (trade) zones[zone].trade = { ...trade, kind: "scheduled" };
-      console.log(`  ${zone}  ticaret ${trade ? `${Object.keys(trade.partners).length} komşu` : "kullanılamadı"}`);
+      const result = convert(zone, () => entsoe.convertTrade(zone, entsoe.PARTNERS[zone], flows, startMs, STEPS, STEP_MINUTES));
+      for (const note of result?.notes || []) problems.push(`${zone}: ${note}`);
+      if (result?.trade) zones[zone].trade = { ...result.trade, kind: "scheduled" };
+      console.log(`  ${zone}  ticaret ${result?.trade ? `${Object.keys(result.trade.partners).length} komşu` : "yok"}`);
     }
   }
-  // Gün öncesi fiyatlar: bölge başına bir istek. Yalnızca yayımlanabilir (CC BY 4.0) bölgeler istenir ve
-  // gün dosyasına yazılır; kısıtlı lisanslı bölgeler hiç istenmez.
+  // Gün öncesi fiyatlar SMARD'dan gelir; bölge başına bir dizin ve bir ya da iki haftalık dosya. Fiyatın gelmemesi
+  // günün kesinleşmesini engellemez: eksik fiyat, gün yeniden toplanırken bir daha istenir.
   const priced = [];
   const foreignPrices = {}; // üretimi başka kaynaktan gelen ülkelerin fiyatı (ör. Danimarka)
   async function prices(onlyZones = null) {
-    // Üretimi başka kaynaktan gelen ülkenin de fiyatı burada olabilir (ör. Danimarka); o yüzden Türkiye
-    // dışındaki tüm ülkelere bakılır (Türkiye'nin fiyatı EPİAŞ'tan gelir).
-    for (const zone of Object.values(ZONES).sort()) {
-      if (zone === "TR" || (onlyZones && !onlyZones.has(zone))) continue;
-      const all = BIDDING_ZONES[zone] || [];
-      const parts = {};
-      for (const bzn of all.filter((id) => PUBLISHABLE_PRICE_ZONES.has(id))) {
-        const body = await load(`price-${bzn.replace(/[()]/g, "_")}`, "price", `bzn=${encodeURIComponent(bzn)}`);
-        if (!body || body.none) continue;
-        const { values, note, smard } = convertPrice(body, startMs, STEPS, STEP_MINUTES);
-        if (values) {
-          parts[bzn] = values;
-          if (smard) priced.push(zone);
-        } else if (!/lisans/.test(note)) problems.push(`${zone} fiyat ${bzn}: ${note}`);
+    const parts = new Map();
+    // Türkiye dışındaki tüm ülkelere bakılır (Türkiye'nin fiyatı EPİAŞ'tan gelir).
+    const zonesWanted = Object.values(ZONES).sort().filter((zone) => zone !== "TR" && (!onlyZones || onlyZones.has(zone)));
+    await inParallel(zonesWanted.flatMap((zone) => (smard.BIDDING_ZONES[zone] || []).filter((bzn) => bzn in smard.FILTERS)).map((bzn) => async () => {
+      const index = await fetchJson(smard.indexUrl(bzn));
+      const series = [];
+      let error = index.error;
+      for (const week of smard.weeksFor(index.body?.timestamps ?? [], startMs, startMs + DAY_MS)) {
+        const file = await fetchJson(smard.weekUrl(bzn, week));
+        error ??= file.error;
+        series.push(...(file.body?.series ?? []));
       }
-      const used = Object.keys(parts);
+      const values = smard.convertPrice(series, startMs, STEPS, STEP_MINUTES);
+      if (values) parts.set(bzn, values);
+      else problems.push(`fiyat ${bzn}: ${error ? `alınamadı (${error})` : "değer yok"}`);
+    }));
+    for (const zone of zonesWanted) {
+      const all = smard.BIDDING_ZONES[zone] || [];
+      const used = all.filter((bzn) => parts.has(bzn));
       if (used.length === 0) continue;
+      priced.push(zone);
       // Ülke fiyatı, kullanılabilen bölgelerinin ortalamasıdır; bölgeler ayrıca saklanır.
       const eur = Array.from({ length: STEPS }, (_, i) => {
-        const here = used.map((bzn) => parts[bzn][i]).filter((v) => v != null);
+        const here = used.map((bzn) => parts.get(bzn)[i]).filter((v) => v != null);
         return here.length ? Math.round((here.reduce((a, b) => a + b, 0) / here.length) * 100) / 100 : null;
       });
-      const price = { eur, complete: used.length === all.length, ...(all.length > 1 ? { zones: parts } : {}) };
-      if (ownerOf(zone) !== "energy-charts") {
-        foreignPrices[zone] = price;
-        continue;
-      }
-      const nulls = () => new Array(STEPS).fill(null);
-      zones[zone] ??= { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
-      zones[zone].price = price;
+      const price = { eur, complete: used.length === all.length,
+        ...(all.length > 1 ? { zones: Object.fromEntries(used.map((bzn) => [bzn, parts.get(bzn)])) } : {}) };
+      if (zones[zone]) zones[zone].price = price;
+      else foreignPrices[zone] = price;
     }
-    console.log(`  fiyat${onlyZones ? ` (yeniden deneme: ${[...onlyZones].join(", ")})` : ""}: ${Object.values(zones).filter((z) => z.price).length + Object.keys(foreignPrices).length} ülke`);
+    console.log(`  fiyat${onlyZones ? ` (yeniden deneme: ${[...onlyZones].join(", ")})` : ""}: ${priced.length} ülke`);
   }
-  if (extras) await Promise.all([forecasts(), trades(), prices()]);
+  if (extras) await Promise.all([inParallel(forecasts()), trades(), prices()]);
   else {
     if (span) await trades();
     if (priceRetry?.size) await prices(priceRetry);
   }
-  return { zones, problems, incomplete, foreignPrices, alsoCredit: priced.length ? { smard: [...new Set(priced)] } : {} };
+  return { zones, problems, incomplete, foreignPrices, alsoCredit: priced.length ? { smard: priced } : {} };
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -426,8 +408,8 @@ function priceGaps(previous) {
   const full = (values) => Array.isArray(values) && values.length === STEPS && values.every((v) => v != null);
   for (const zone of Object.values(ZONES)) {
     if (zone === "TR") continue;
-    const all = BIDDING_ZONES[zone] || [];
-    const open = all.filter((bzn) => PUBLISHABLE_PRICE_ZONES.has(bzn));
+    const all = smard.BIDDING_ZONES[zone] || [];
+    const open = all.filter((bzn) => bzn in smard.FILTERS);
     const price = previous?.zones?.[zone]?.price;
     if (open.length && !(price && (all.length > 1 ? open.every((bzn) => full(price.zones?.[bzn])) : full(price.eur)))) out.add(zone);
   }
@@ -435,7 +417,7 @@ function priceGaps(previous) {
 }
 
 const COLLECTORS = {
-  "energy-charts": collectEnergyCharts,
+  entsoe: collectEntsoe,
   epias: collectEpias,
   energinet: collectEnerginet,
   neso: collectNeso,
@@ -543,7 +525,7 @@ async function collectDay(date, options) {
   for (const source of options.sources) {
     const sourceOptions = { ...options, extras: wantsExtras(source) };
     // Tahmin ve ticaret yeniden istenmiyorsa, fiyatı eksik kalan ülkelerin fiyatı yine de denenir.
-    if (source === "energy-charts" && !sourceOptions.extras) sourceOptions.priceRetry = priceGaps(previous);
+    if (source === "entsoe" && !sourceOptions.extras) sourceOptions.priceRetry = priceGaps(previous);
     const result = await COLLECTORS[source](date, startMs, sourceOptions);
     if (result.skipped) {
       console.log(`  ${source} atlandı: ${result.skipped}`);
@@ -580,7 +562,7 @@ async function collectDay(date, options) {
       }
       zones[zone] = fresh;
     }
-    if (source === "energy-charts") {
+    if (source === "entsoe") {
       const n = covered.filter((zone) => generationSteps(result.zones[zone].generation) > 0).length;
       europeReady = !result.incomplete && n >= Math.ceil((Object.keys(ZONES).length - NOT_COVERED.size) / 2);
     }
@@ -627,13 +609,13 @@ async function collectDay(date, options) {
   // anda alınamadıysa gün yine kesinleşir; aksi halde her saat baştan toplanırdı.
   // Kesinleşmiş gün yalnızca yeni ya da geç gelen kaynaklarla tamamlanıyorsa (options.patch) kesin kalır.
   const alreadyFinal = previous?.meta.final === true && ((previous.meta.version || 1) >= DATA_VERSION || options.patch === true);
-  const final = settled && ((!options.live && europeReady && withExtras.has("energy-charts")) || alreadyFinal);
+  const final = settled && ((!options.live && europeReady && withExtras.has("entsoe")) || alreadyFinal);
   if (options.finalize && !final) {
     console.log(`${date}: Avrupa yanıtı eksik, önceki dosya korundu`);
     return false;
   }
   // Yeniden toplama ancak Avrupa yanıtının tamamı alındıysa yazılır; yoksa gün toplanmış sayılır, bir daha denenmezdi.
-  if (options.span && options.sources.includes("energy-charts") && !europeReady) {
+  if (options.span && options.sources.includes("entsoe") && !europeReady) {
     annotate("warning", `${date}: Avrupa yanıtı eksik, yeniden toplanmadı`);
     console.log(`${date}: Avrupa yanıtı eksik, önceki dosya korundu`);
     return false;
@@ -796,8 +778,7 @@ const options = {
   sources: requestedSources,
 };
 const pending = finalize > 0 ? pendingDays(finalize).slice(0, Number(value("max") || finalize)) : [];
-// Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir (Energy-Charts'ta ülke başına
-// 31 sn), birkaç dakikayı geçmez.
+// Tamamlama, sayı sınırına bakılmadan önce yapılır: yalnızca eksik ülkeler istenir, birkaç dakikayı geçmez.
 const patches = finalize > 0 && !pending.length ? patchDays(finalize) : [];
 // Yeni gün ve eksik tamamlama önce gelir; yeniden toplama başka iş yokken yapılır (yaklaşık 15 dakika).
 const renewals = finalize > 0 && !pending.length && !patches.length ? renewDays() : [];
