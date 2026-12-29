@@ -48,6 +48,9 @@ const FALSE_ZEROS = { IE: ["B16"] };
 
 // ENTSO-E'de üretimi ya da talebi eksik kapsamla yayımlanan ülkeler (14–27 Aralık 2026 karşılaştırması)
 export const PARTIAL = ["CH", "NL"];
+// Eksikliği yanıltacak kadar büyük olan seriler hiç alınmaz: Hollanda'da güneşin yüzde 5'i, rüzgârın yüzde 64'ü,
+// talebin yüzde 74'ü yayımlanıyor. Bu seriler ülkenin kendi kaynağından gelene kadar boş kalır.
+const WITHHELD = { NL: { generation: ["wind", "solar", "other"], demand: true, forecast: ["wind", "solar"] } };
 
 const DOCUMENTS = {
   A75: (area) => ({ processType: "A16", in_Domain: area }),
@@ -154,6 +157,7 @@ export function convertGeneration(document, zone, sourceIds, startMs, steps, ste
   check(series.every((s) => s.to === EIC[zone]) && consumption.every((s) => s.from === EIC[zone]));
   const { sums, negative, idle, unknown } = sumClasses(series, sourceIds, startMs, steps, stepMinutes, consumption);
   const notes = unknown.map((psr) => `tanınmayan üretim kodu "other" sayıldı: ${psr}`);
+  for (const id of WITHHELD[zone]?.generation ?? []) if (sums[id]) sums[id] = new Array(steps).fill(null);
   if (negative) notes.push(`${negative} negatif üretim değeri sıfır sayıldı`);
   if (idle) notes.push(`${idle} adımda depolama iki yönde de bildirilmedi, çalışmıyor sayıldı`);
   const filled = Array.from({ length: steps }, (_, i) => Object.values(sums).some((row) => row[i] != null)).filter(Boolean).length;
@@ -163,7 +167,7 @@ export function convertGeneration(document, zone, sourceIds, startMs, steps, ste
 }
 
 export function convertLoad(document, zone, startMs, steps, stepMinutes) {
-  if (document.none) return new Array(steps).fill(null);
+  if (document.none || WITHHELD[zone]?.demand) return new Array(steps).fill(null);
   check(document.series.every((s) => s.from === EIC[zone]));
   return rounded(toGrid(document.series, startMs, steps, stepMinutes));
 }
@@ -173,7 +177,8 @@ export function convertForecast(document, zone, startMs, steps, stepMinutes) {
   const series = document.series.filter((s) => s.to != null);
   check(series.every((s) => s.to === EIC[zone]));
   const { sums } = sumClasses(series, ["wind", "solar"], startMs, steps, stepMinutes);
-  const forecast = Object.fromEntries(Object.entries(sums).filter(([, row]) => row.some((v) => v != null)));
+  const forecast = Object.fromEntries(Object.entries(sums).filter(([id, row]) =>
+    !WITHHELD[zone]?.forecast.includes(id) && row.some((v) => v != null)));
   return Object.keys(forecast).length ? forecast : null;
 }
 

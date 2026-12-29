@@ -211,8 +211,9 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 - `zones.<ülke>.price.eur` (EUR/MWh): gün öncesi piyasa fiyatı; çok bölgeli ülkelerde bölgelerin ortalaması,
   bölgeler `price.zones` altında. Türkiye'de `price.try` TL/MWh karşılığıdır.
 - Değeri olmayan adım `null` yazılır; dosyada hiç bulunmayan ülkenin verisi yoktur.
-- ENTSO-E'de Hollanda'nın rüzgâr, güneş, "Diğer" ve tüketimi ile İsviçre'nin güneş ve tüketimi eksik kapsamlı görünür
-  (14–27 Aralık 2026'da önceki kaynağın belirgin altında). Değerler olduğu gibi yazılır, sayfa altında not vardır.
+- ENTSO-E'de Hollanda'nın rüzgâr, güneş, "Diğer", talep ve tahmin serileri çok eksik kapsamlıdır (14–27 Aralık
+  2026'da önceki kaynağın yüzde 5 ila 74'ü). Yanıltmasın diye alınmaz, boş bırakılır. İsviçre'nin güneş ve talebi de
+  önceki kaynaktan düşüktür (yüzde 52 ve 84); olduğu gibi yazılır, sayfa altında not vardır.
 - İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için alınmaz, boş bırakılır.
 - Pompaj ve batarya net bildirilir: yalnız tüketim yazılan adımda üretim sıfırdır; iki yön de yazılmamışsa çalışmıyor
   sayılır ve toplam kalan türlerden kurulur.

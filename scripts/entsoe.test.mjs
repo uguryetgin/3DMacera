@@ -84,6 +84,16 @@ test("Üretim: İrlanda'nın hep sıfır yayımlanan güneşi alınmaz, sıfırd
   assert.deepEqual(read("DE", 0), [0, 0, 0, 0]);
 });
 
+test("Hollanda'nın eksik kapsamlı serileri alınmaz, kalan türleri alınır", () => {
+  const area = entsoe.EIC.NL, points = [[1, 100]];
+  const doc = (type, codes) => entsoe.parse(xml(type, codes.map((psr) => ({ psr, area, to: 60, points }))), type);
+  const { generation } = entsoe.convertGeneration(doc("A75", ["B04", "B14", "B16", "B18", "B19", "B20"]), "NL", fields, start, 4, 15);
+  const none = [null, null, null, null], full = [100, 100, 100, 100];
+  assert.deepEqual(generation, { hydro: none, gas: full, wind: none, solar: none, coal: none, nuclear: full, other: none });
+  assert.deepEqual(entsoe.convertLoad(doc("A65", [""]), "NL", start, 4, 15), none);
+  assert.equal(entsoe.convertForecast(doc("A69", ["B16", "B19"]), "NL", start, 4, 15), null);
+});
+
 test("Üretim: yazılı noktalı eğride (A01) atlanan nokta boş kalır, istenen aralığın dışı alınmaz", () => {
   const doc = entsoe.parse(xml("A75", [{ psr: "B14", curve: "A01", from: -30, to: 60, points: [[1, 1], [2, 2], [3, 3], [5, 5], [6, 6]] }]), "A75");
   assert.deepEqual(entsoe.convertGeneration(doc, "DE", fields, start, 4, 15).generation.nuclear, [3, null, 5, 6]);

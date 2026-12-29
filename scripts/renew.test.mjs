@@ -134,10 +134,8 @@ test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E de�
   const own = finalDay("2026-02-11", "2026-02-11T23:30:00Z", (day) => { day.meta.attribution[0].id = "entsoe"; });
   const r = run([old, own], "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  for (const zone of ["NL", "CH"]) {
-    assert.deepEqual(r.days["2026-02-10"].zones[zone], old.zones[zone]);
-    assert.deepEqual(r.days["2026-02-11"].zones[zone].demand, row(510));
-  }
+  for (const zone of ["NL", "CH"]) assert.deepEqual(r.days["2026-02-10"].zones[zone], old.zones[zone]);
+  assert.deepEqual(r.days["2026-02-11"].zones.CH.demand, row(510));
   assert.deepEqual(r.days["2026-02-10"].zones.DE.demand, row(510));
   const zones = r.days["2026-02-10"].meta.attribution.find((entry) => entry.id === "entsoe").zones;
   assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
