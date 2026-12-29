@@ -5,7 +5,7 @@
 //
 // Üretim: "Historic generation mix" veri seti; yarım saatlik, zaman damgası UTC (yaz günlerinde güneş
 // tepesinin 12:00'ye denk gelmesiyle doğrulandı), neredeyse gerçek zamanlı güncellenir. IMPORTS üretim
-// değildir, alınmaz; STORAGE pompaj depolamadır ve Energy-Charts'taki gibi hidroya sayılır.
+// değildir, alınmaz; STORAGE pompaj depolamadır ve diğer ülkelerdeki gibi hidroya sayılır.
 // Talep: "Demand Data Update" veri seti; yarım saatlik uzlaştırma dönemleri (İngiltere yerel saati), günde
 // bir kez güncellenir, yalnızca gerçekleşen ("A") satırlar alınır. Talep = ulusal talep (ND) + dağıtım
 // şebekesine bağlı (gömülü) rüzgâr ve güneş üretimi; bu, üretim karışımındaki gömülü rüzgâr ve güneşle

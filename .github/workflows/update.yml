@@ -3,7 +3,7 @@
 # Kesinleştirilecek gün varsa yayından sonra o iş akışını kendisi başlatır.
 # Saatte bir (saatlik tetikleyiciyle; GitHub zamanlaması çalışırsa onunla da), main dalına her gönderimde,
 # bir gün kesinleşince ve Actions sekmesinden elle çalışır.
-# Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
+# Depo ayarlarında ENTSOE_TOKEN (Avrupa) ile EPIAS_USERNAME ve EPIAS_PASSWORD (Türkiye) gizli değerleri tanımlı olmalıdır.
 name: Güncelle ve yayımla
 
 on:
@@ -56,6 +56,7 @@ jobs:
 
       - name: Süren günleri topla
         env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
         run: node scripts/collect.mjs --live
