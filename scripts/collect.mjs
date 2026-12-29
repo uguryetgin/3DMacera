@@ -577,6 +577,7 @@ async function collectDay(date, options) {
     for (const zone of covered) {
       const fresh = result.zones[zone], before = zones[zone];
       if (before) {
+        if (source === "entsoe" && !attribution.get("energy-charts")?.zones?.includes(zone)) entsoe.withhold(zone, before);
         fillMissing(fresh.demand, before.demand);
         if (fresh.generation) fillGeneration(fresh.generation, before.generation);
         for (const key of ["price", "trade", "forecast", "forecastType"]) {

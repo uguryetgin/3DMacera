@@ -55,8 +55,21 @@ const FALSE_ZEROS = { IE: ["B16"] };
 // ENTSO-E'de üretimi ya da talebi eksik kapsamla yayımlanan ülkeler (14–27 Aralık 2026 karşılaştırması)
 export const PARTIAL = ["CH", "NL"];
 // Eksikliği yanıltacak kadar büyük olan seriler hiç alınmaz: Hollanda'da güneşin yüzde 5'i, rüzgârın yüzde 64'ü,
-// talebin yüzde 74'ü yayımlanıyor. Bu seriler ülkenin kendi kaynağından gelene kadar boş kalır.
-const WITHHELD = { NL: { generation: ["wind", "solar", "other"], demand: true, forecast: ["wind", "solar"] } };
+// talebin yüzde 74'ü yayımlanıyor. Bosna-Hersek'te rüzgâr ve güneş kendi tahmininin yüzde 14 ve 13'ünde kalıyor, güneş
+// öğlen saatlerinde de sıfır yazıyor, talep iletim işletmecisinin sitesindekinden gece 860 MW'a kadar düşük; hep sıfır
+// yazan "diğer" de doğrulanamıyor (14–28 Aralık 2026). Bu seriler ülkenin kendi kaynağından gelene kadar boş kalır.
+const WITHHELD = {
+  BA: { generation: ["wind", "solar", "other"], demand: true, forecast: [] },
+  NL: { generation: ["wind", "solar", "other"], demand: true, forecast: ["wind", "solar"] },
+};
+// Bu kaynaktan önceden yazılmış ülke verisinden alınmayan serileri siler; yoksa yeniden toplamada eski değer geri gelirdi.
+export function withhold(zone, data) {
+  const { generation = [], demand, forecast = [] } = WITHHELD[zone] ?? {};
+  for (const id of generation) data.generation?.[id]?.fill(null);
+  if (demand) data.demand?.fill(null);
+  for (const id of forecast) delete data.forecast?.[id];
+  if (data.forecast && !Object.keys(data.forecast).length) { delete data.forecast; delete data.forecastType; }
+}
 
 const DOCUMENTS = {
   A75: (area) => ({ processType: "A16", in_Domain: area }),

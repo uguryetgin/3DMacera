@@ -142,6 +142,22 @@ test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E de�
   assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
 });
 
+test("Aynı kaynaktan daha önce yazılmış eksik kapsamlı değer gün yeniden toplanınca silinir, önceki kaynağınki kalır", () => {
+  const fill = (day) => { for (const id of ["BA", "NL"]) { day.zones[id].generation.wind = row(3); day.zones[id].demand = row(250); } };
+  const old = finalDay("2026-02-17", "2026-02-17T23:30:00Z", fill);
+  const own = finalDay("2026-02-18", "2026-02-18T23:30:00Z", (day) => { fill(day); day.meta.attribution[0].id = "entsoe"; });
+  const r = run([old, own], "2026-02-19T12:00:00Z", ["2026-02-17", "2026-02-18", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  for (const id of ["BA", "NL"]) {
+    const [kept, cleared] = [r.days["2026-02-17"].zones[id], r.days["2026-02-18"].zones[id]];
+    assert.deepEqual([kept.generation.wind, kept.demand], [row(3), row(250)], id);
+    assert.deepEqual([cleared.generation.wind, cleared.generation.solar, cleared.demand], [row(null), row(null), row(null)], id);
+    assert.deepEqual(cleared.generation.gas, row(150), id);
+  }
+  assert.deepEqual(r.days["2026-02-18"].zones.BA.forecast, { wind: row(9) });
+  assert.equal(r.days["2026-02-18"].zones.NL.forecast, undefined);
+});
+
 test("Önceki günlerde üretimi olan bir tür bütün gün boşsa ülke geç gelen veriyle tamamlanır", () => {
   const before = finalDay("2026-02-16", "2026-02-19T22:00:00Z", (day) => { day.zones.DE.generation.solar = row(10); });
   const between = finalDay("2026-02-17", "2026-02-18T01:00:00Z", (day) => { day.zones.DE.generation.solar = row(null); });
@@ -155,13 +171,13 @@ test("Önceki günlerde üretimi olan bir tür bütün gün boşsa ülke geç ge
 });
 
 test("Haritaya sonradan eklenen ülke yeniden toplanan güne gelir; yalnız ticareti olan ülkenin üretimi istenmez", () => {
-  const day = finalDay("2026-02-10", "2026-02-10T23:30:00Z", ({ zones }) => { for (const id of ["BA", "UA", "MT"]) delete zones[id]; });
+  const day = finalDay("2026-02-10", "2026-02-10T23:30:00Z", ({ zones }) => { for (const id of ["ME", "UA", "MT"]) delete zones[id]; });
   const r = run([day], "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  const { BA, UA, MT } = r.days["2026-02-10"].zones;
-  assert.deepEqual(BA.generation.gas, row(150));
-  assert.deepEqual(BA.demand, row(510));
-  assert.deepEqual(Object.keys(BA.trade.partners).sort(), ["HR", "ME", "RS"]);
+  const { ME, UA, MT } = r.days["2026-02-10"].zones;
+  assert.deepEqual(ME.generation.gas, row(150));
+  assert.deepEqual(ME.demand, row(510));
+  assert.deepEqual(Object.keys(ME.trade.partners).sort(), ["AL", "BA", "IT", "RS", "XK"]);
   for (const zone of [UA, MT]) {
     assert.ok(Object.values(zone.generation).every((values) => values.every((v) => v === null)));
     assert.deepEqual(zone.demand, row(null));

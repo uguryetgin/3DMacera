@@ -94,6 +94,16 @@ test("Hollanda'nın eksik kapsamlı serileri alınmaz, kalan türleri alınır",
   assert.equal(entsoe.convertForecast(doc("A69", ["B16", "B19"]), "NL", start, 4, 15), null);
 });
 
+test("Bosna-Hersek'in eksik kapsamlı serileri alınmaz, hidro, kömür ve tahmini alınır", () => {
+  const area = entsoe.EIC.BA, points = [[1, 100]];
+  const doc = (type, codes) => entsoe.parse(xml(type, codes.map((psr) => ({ psr, area, to: 60, points }))), type);
+  const { generation } = entsoe.convertGeneration(doc("A75", ["B02", "B12", "B15", "B16", "B19"]), "BA", fields, start, 4, 15);
+  const none = [null, null, null, null], full = [100, 100, 100, 100];
+  assert.deepEqual(generation, { hydro: full, gas: none, wind: none, solar: none, coal: full, nuclear: none, other: none });
+  assert.deepEqual(entsoe.convertLoad(doc("A65", [""]), "BA", start, 4, 15), none);
+  assert.deepEqual(entsoe.convertForecast(doc("A69", ["B16", "B19"]), "BA", start, 4, 15), { wind: full, solar: full });
+});
+
 test("Üretim: yazılı noktalı eğride (A01) atlanan nokta boş kalır, istenen aralığın dışı alınmaz", () => {
   const doc = entsoe.parse(xml("A75", [{ psr: "B14", curve: "A01", from: -30, to: 60, points: [[1, 1], [2, 2], [3, 3], [5, 5], [6, 6]] }]), "A75");
   assert.deepEqual(entsoe.convertGeneration(doc, "DE", fields, start, 4, 15).generation.nuclear, [3, null, 5, 6]);
