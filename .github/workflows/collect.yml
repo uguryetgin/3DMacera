@@ -1,6 +1,6 @@
 # Bir günün verisini toplar ve gün dosyasını depoya kaydeder. Actions sekmesinden elle çalıştırılır.
-# Türkiye (EPİAŞ) için depo ayarlarında iki gizli değer tanımlı olmalıdır:
-#   Settings → Secrets and variables → Actions → EPIAS_USERNAME ve EPIAS_PASSWORD
+# Depo ayarlarında üç gizli değer tanımlı olmalıdır (Settings → Secrets and variables → Actions):
+#   Avrupa (ENTSO-E) için ENTSOE_TOKEN, Türkiye (EPİAŞ) için EPIAS_USERNAME ve EPIAS_PASSWORD
 name: Veri topla
 
 on:
@@ -15,9 +15,9 @@ on:
         required: true
         default: 'epias'
         type: choice
-        options: ['epias', 'energy-charts', 'all']
+        options: ['epias', 'entsoe', 'all']
       extras:
-        description: 'Tahmin ve ticaret de çekilsin (Energy-Charts için yaklaşık 45 dakika sürer)'
+        description: 'Tahmin ve ticaret de çekilsin'
         required: true
         default: true
         type: boolean
@@ -49,6 +49,7 @@ jobs:
       # Toplayıcının dış paket bağımlılığı yoktur; npm kurulumu gerekmez.
       - name: Topla
         env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
           INPUT_DATE: ${{ inputs.date }}

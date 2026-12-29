@@ -4,7 +4,7 @@ Avrupa ülkelerinin ve Türkiye'nin elektrik üretim karışımını harita üze
 tamamen durağan (sunucusuz) bir web sayfası. Her ülke, üretim kaynaklarının payına göre
 yatay renk bantlarıyla boyanır.
 
-> **Durum:** Site kendiliğinden güncellenir. Avrupa verisi Energy-Charts'tan, Türkiye verisi EPİAŞ'tan,
+> **Durum:** Site kendiliğinden güncellenir. Avrupa verisi ENTSO-E'den, Türkiye verisi EPİAŞ'tan,
 > Danimarka verisi Energinet'ten, Büyük Britanya verisi NESO'dan gelir.
 
 ## Neler var
@@ -64,8 +64,8 @@ npm run geo                          # public/geo/countries.json (ülke sınırl
 npm run sample                       # public/data/sample-day.json (örnek gün)
 ```
 
-Toplayıcı, kaynağın hız sınırına uymak için istekler arasında 31 saniye bekler. Üretim ve talep yaklaşık
-15 dakika, tahmin ve ticaretle birlikte bir gün yaklaşık 45 dakika sürer. Gün listesi (`public/data/index.json`)
+Toplayıcı, kaynağın hız sınırının altında kalmak için aynı anda en çok altı istek gönderir. Üretim, talep, tahmin
+ve ticaretle birlikte bir gün yaklaşık 8 dakika sürer (29.12.2026'da ölçüldü; ENTSO-E'nin yanıt hızına bağlıdır). Gün listesi (`public/data/index.json`)
 her derlemede klasördeki dosyalardan yeniden kurulur ve depoda tutulmaz. Adrese `?day=2026-12-04` eklenerek
 belirli bir gün, `?day=sample` ile örnek veri açılabilir.
 
@@ -96,7 +96,7 @@ Bütün iş akışları, sırada beklemiş olsalar bile, başladıkları andaki 
 
 **`.github/workflows/finalize.yml`** ("Geçmiş günleri kesinleştir") saatte bir çalışır. Son 7 günden bitmiş
 olup kesinleşmemiş günleri (çalışma başına en çok dört gün) tam olarak toplar ve her birini ayrı ayrı depoya
-kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının hız sınırı yüzünden 45 dakika
+kaydeder. Bir gün, bitiminden üç saat sonra kesinleştirilir ve veri sağlayıcının yanıt hızına göre yaklaşık 10 dakika
 kadar sürebilir. Kaydedilen her günün ardından yayın iş akışını başlatır; böylece gün hemen siteye girer.
 
 Kesinleşmiş günde sonradan yayımlanan veri de eklenir: Büyük Britanya'nın talebi ertesi sabah gelir, bazı
@@ -118,7 +118,7 @@ Kaynaklar ilk yayımladıkları değeri günler sonra da düzeltebiliyor (Aralı
 bazı yanlış sıfırlar). Bu yüzden kesinleşmiş her gün, bitiminden **3 ve 14 gün** sonra birer kez yeniden toplanır:
 üretim, talep ve ticaret kaynağın güncel değeriyle değiştirilir; kaynağın artık vermediği değer, tahmin ve fiyat
 korunur. Avrupa yanıtı eksikse gün değişmez ve yedi gün boyunca yeniden denenir. Sırası gelen günler tek aralıkla
-istenir; günlük iş yaklaşık 15 dakika sürer. Elle: Actions → "Geçmiş günleri kesinleştir" → `renew` alanı.
+istenir; günlük iş yaklaşık 10 dakika sürer. Elle: Actions → "Geçmiş günleri kesinleştir" → `renew` alanı.
 
 Süren günde yayımlanabilir bölgelerinin fiyatı eksik kalan ülkelerin (ör. Belçika, İsviçre; kaynak bazı bölgeleri
 gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca bu bölgeler için yeniden denenir.
@@ -141,7 +141,7 @@ gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca 
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
 | `public/geo/` | Ülke sınırları ve uydu zemini |
 | `public/data/` | Günlük veri dosyaları |
-| `scripts/collect.mjs` | Gerçek veri toplayıcı (Energy-Charts ve EPİAŞ) |
+| `scripts/collect.mjs` | Gerçek veri toplayıcı (ENTSO-E, SMARD, EPİAŞ, Energinet, NESO) |
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
@@ -177,7 +177,7 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
   gerçek zamanlı üretim ve sınır akışı (`ElectricityProdex5MinRealtime`), DK1 ve DK2 bölgelerinin toplamı,
   15 dakikalık adımlara ortalanır. Termik santraller kaynakta yakıt türüne ayrılmadığı için "Diğer"
   sınıfındadır. Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
-  Büyük Britanya, Norveç, İsveç). Fiyat Energy-Charts üzerinden SMARD'dan gelir (DK1, DK2).
+  Büyük Britanya, Norveç, İsveç). Fiyat SMARD'dan gelir (DK1, DK2).
 - **Büyük Britanya** ([NESO veri portalı](https://www.neso.energy/data-portal), NESO Open Data Licence):
   yarım saatlik üretim karışımı ("Historic generation mix", UTC); ithalat üretim sayılmaz, pompaj depolama
   hidroya, biyokütle "Diğer"e sayılır. Talep, günde bir kez yayımlanan "Demand Data Update" veri setinin
@@ -192,11 +192,11 @@ npm run collect -- --source=energinet,neso --patch 2026-12-12   # kesinleşmiş 
 
 ## Kısıtlı lisanslı fiyatlar
 
-Energy-Charts, yayımlanabilir 15 teklif bölgesi dışındaki gün öncesi fiyatları (İspanya, Portekiz, İtalya'nın diğer
-bölgeleri, Kuzey ve Baltık ülkeleri, Romanya, Bulgaristan, Yunanistan, Hırvatistan, Slovakya, İrlanda) *"yalnızca
-özel ve kurum içi kullanım; harici ya da ticari kullanım yasak"* koşuluyla verir. Bu fiyatlar **hiç istenmez,
-toplanmaz ve yayımlanmaz**; haritada bu ülkeler fiyat kipinde "Veri yok" görünür, birden çok bölgeli ülkelerde
-fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır (yıldızla işaretli).
+Gün öncesi fiyatlar yalnızca açık lisansla (CC BY 4.0) yayımlayan SMARD'ın verdiği 15 teklif bölgesi için alınır.
+Diğer bölgelerin (İspanya, Portekiz, İtalya'nın diğer bölgeleri, Kuzey ve Baltık ülkeleri, Romanya, Bulgaristan,
+Yunanistan, Hırvatistan, Slovakya, İrlanda) fiyatlarını borsalar yeniden yayıma kapalı tutar; ENTSO-E'de görünseler
+de **hiç istenmez, toplanmaz ve yayımlanmaz**. Haritada bu ülkeler fiyat kipinde "Veri yok" görünür, birden çok
+bölgeli ülkelerde fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır (yıldızla işaretli).
 
 ## Veri dosyası biçimi
 
@@ -211,6 +211,11 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 - `zones.<ülke>.price.eur` (EUR/MWh): gün öncesi piyasa fiyatı; çok bölgeli ülkelerde bölgelerin ortalaması,
   bölgeler `price.zones` altında. Türkiye'de `price.try` TL/MWh karşılığıdır.
 - Değeri olmayan adım `null` yazılır; dosyada hiç bulunmayan ülkenin verisi yoktur.
+- ENTSO-E'de Hollanda'nın rüzgâr, güneş, "Diğer" ve tüketimi ile İsviçre'nin güneş ve tüketimi eksik kapsamlı görünür
+  (14–27 Aralık 2026'da önceki kaynağın belirgin altında). Değerler olduğu gibi yazılır, sayfa altında not vardır.
+- İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için alınmaz, boş bırakılır.
+- Pompaj ve batarya net bildirilir: yalnız tüketim yazılan adımda üretim sıfırdır; iki yön de yazılmamışsa çalışmıyor
+  sayılır ve toplam kalan türlerden kurulur.
 - Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
 
 ## Güvenlik ve gizlilik
@@ -221,13 +226,13 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 
 ## Veri ve lisanslar
 
-- Avrupa üretim ve talep verisi: [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE),
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Toplayıcı her yanıtın lisans alanını denetler;
-  CC BY 4.0 olmayan veri dosyaya yazılmaz. **Değişiklik:** kaynağın üretim kalemleri yedi sınıfa toplanmıştır
-  (eşleme `scripts/lib/energy-charts.mjs` içinde). "Kömür" sınıfı linyit, taş kömürü ve kömürden türetilen gazı;
-  "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini içerir. Pompaj tüketimi ve sınır ticareti
-  üretim sayılmaz. Tahmin ve ticaret verisi de aynı kaynaktan ve aynı lisansla gelir; ticaret değerleri
-  GW'tan MW'a çevrilmiştir.
+- Avrupa üretim, talep, tahmin ve planlanan ticaret verisi: [ENTSO-E Şeffaflık Platformu](https://transparency.entsoe.eu).
+  **Değişiklik:** üretim türleri yedi sınıfa toplanmıştır (eşleme `scripts/lib/entsoe.mjs` içinde). "Kömür" sınıfı
+  linyit, taş kömürü ve kömürden türetilen gazı; "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini
+  içerir. Pompaj tüketimi ve sınır ticareti üretim sayılmaz. Bir türün değeri kaynakta yoksa boş bırakılır, sıfır yazılmaz.
+- 29 Aralık 2026'dan önce toplanan günlerde bu veriler [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE,
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) kaynaklıdır; her gün dosyası kendi kaynağını `meta.attribution`
+  altında yazar.
 - Danimarka: [Energinet](https://www.energidataservice.dk) ("Kaynak: Energinet (www.energidataservice.dk)"),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([kullanım koşulları](https://www.energidataservice.dk/terms-and-conditions));
   fiyat veri setleri bu lisansın dışındadır ve kullanılmaz. **Değişiklik:** iki bölge toplanmış, 15 dakikaya
@@ -235,9 +240,8 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 - Büyük Britanya: NESO, [NESO Open Data Licence](https://www.neso.energy/data-portal/neso-open-licence)
   ("Supported by National Energy SO Open Data"). **Değişiklik:** üretim kalemleri yedi sınıfa toplanmış,
   talep ulusal talep ile gömülü rüzgâr ve güneşin toplamı olarak hesaplanmıştır.
-- Gün öncesi fiyatlar: Avrupa için Energy-Charts üzerinden, yalnızca yanıtı CC BY 4.0 lisanslı gelen teklif
-  bölgeleri (kaynak: [Bundesnetzagentur | SMARD.de](https://www.smard.de)). Energy-Charts diğer bölgelerin fiyatını
-  "yalnızca özel ve iç kullanım" koşuluyla verdiği için bunlar yayımlanmaz ve haritada "Veri yok" görünür.
+- Gün öncesi fiyatlar: Avrupa için [Bundesnetzagentur | SMARD.de](https://www.smard.de),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); yalnızca SMARD'ın yayımladığı teklif bölgeleri.
   Türkiye fiyatı (PTF) EPİAŞ'tan gelir; EUR değeri EPİAŞ'ın TCMB kuruyla verdiği değerdir.
 - Ülkelerin toplamını gösteren grafiklere yalnızca gün boyunca neredeyse kesintisiz veri veren ülkeler girer
   (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.

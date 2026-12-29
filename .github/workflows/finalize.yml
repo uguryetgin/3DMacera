@@ -1,11 +1,11 @@
 # Biten günleri kesinleştirir: son 7 günden, bitmiş olup dosyası kesinleşmemiş olanlar tam olarak toplanır
-# ve depoya kaydedilir. Bir gün, veri sağlayıcının hız sınırı yüzünden 45 dakika kadar sürebilir.
+# ve depoya kaydedilir.
 # Saatlik yayını ("Güncelle ve yayımla") bekletmesin diye ayrı bir iş akışıdır. Her kaydedilen günün
 # ardından yayın iş akışı başlatılır; böylece gün hemen siteye girer.
-# Başka iş yoksa, bitiminden 3 ve 14 gün geçen günler kaynakların güncel değerleriyle birer kez yeniden toplanır
-# (hepsi birlikte yaklaşık 15 dakika). Elle çalıştırırken "renew" alanına gün ya da aralık yazılırsa önce o
+# Başka iş yoksa, bitiminden 3 ve 14 gün geçen günler kaynakların güncel değerleriyle birer kez yeniden toplanır.
+# Elle çalıştırırken "renew" alanına gün ya da aralık yazılırsa önce o
 # günler yeniden toplanır.
-# Türkiye (EPİAŞ) için depo ayarlarında EPIAS_USERNAME ve EPIAS_PASSWORD gizli değerleri tanımlı olmalıdır.
+# Depo ayarlarında ENTSOE_TOKEN (Avrupa) ile EPIAS_USERNAME ve EPIAS_PASSWORD (Türkiye) gizli değerleri tanımlı olmalıdır.
 name: Geçmiş günleri kesinleştir
 
 on:
@@ -50,6 +50,7 @@ jobs:
       # bitirdiği günler kaybolmaz.
       - name: Biten günleri kesinleştir ve kaydet
         env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
           EPIAS_USERNAME: ${{ secrets.EPIAS_USERNAME }}
           EPIAS_PASSWORD: ${{ secrets.EPIAS_PASSWORD }}
           GH_TOKEN: ${{ github.token }}

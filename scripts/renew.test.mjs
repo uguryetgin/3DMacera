@@ -5,9 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ZONES, SOURCES } from "../src/config.js";
+import { EIC, PARTNERS } from "./lib/entsoe.mjs";
 
 const europe = Object.values(ZONES).filter((c) => !["TR", "GB", "DK"].includes(c));
 const row = (v) => Array(96).fill(v);
+const germanPartners = Object.fromEntries(PARTNERS.DE.map((partner) => [partner, row(20)]));
 const endOf = (date) => Date.parse(`${date}T21:00:00Z`);
 
 // Kesinleşmiş gün: bütün ülkelerde gaz 100, güneş 0, talep 500; tahmin ve fiyat dolu.
@@ -29,7 +31,8 @@ function finalDay(date, collectedAt, change = () => {}) {
   return day;
 }
 
-// Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30, talep 510 verir.
+// Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30 (Fransa'da yok),
+// talep 510 ve Almanya'nın her komşusundan 20 MW ithalatını verir.
 function run(days, now, args, { broken = "", epias = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
@@ -42,25 +45,27 @@ function run(days, now, args, { broken = "", epias = null } = {}) {
       const start = ${JSON.stringify(now)}; Date.now = () => Date.parse(start);
       globalThis.setTimeout = fn => queueMicrotask(fn);
       globalThis.fetch = async (address) => {
-        const url = new URL(address), q = url.searchParams, endpoint = url.pathname.split("/").at(-1);
-        console.log("istek " + endpoint + " " + q.get("country") + " " + q.get("start") + " " + q.get("end"));
+        const url = new URL(address), q = url.searchParams, endpoint = q.get("documentType") ?? url.pathname.split("/").at(-1);
         if (endpoint === "tickets") return new Response("TGT-deneme", { status: 201 });
         const epias = ${JSON.stringify(epias)};
         if (epias?.[endpoint]) return Response.json({ items: epias[endpoint] });
+        const from = q.get("in_Domain") ?? q.get("outBiddingZone_Domain"), to = q.get("out_Domain");
+        console.log("istek " + endpoint + " " + from + " " + q.get("periodStart") + " " + q.get("periodEnd"));
         if (endpoint === ${JSON.stringify(broken)}) return new Response("", { status: 503 });
-        if (!["public_power", "cbet"].includes(endpoint)) return new Response("", { status: 404 });
-        const data = [];
-        for (let t = Date.parse(q.get("start")); t <= Date.parse(q.get("end")); t += 900000) data.push({
-          timestamp: new Date(t).toISOString(),
-          values: endpoint === "cbet" ? { sum: 0.02, austria: 0.02 }
-            : { load: 510, fossil_gas: 150, solar: q.get("country") === "fr" ? null : 30 },
-        });
-        const ids = endpoint === "cbet" ? ["sum", "austria"] : ["load", "fossil_gas", "solar"];
-        return Response.json({ license: "CC BY 4.0", unit: endpoint === "cbet" ? "GW" : "MW", interval_minutes: 15,
-          attributes: { sign_convention: "positive = import" }, series: ids.map(id => ({ id, name: id })), data });
+        if (url.host === "www.smard.de") return new Response("", { status: 404 });
+        const time = (v) => v.replace(/(....)(..)(..)(..)(..)/, "$1-$2-$3T$4:$5Z");
+        const series = (domains, psr, value) => "<TimeSeries>" + domains + "<quantity_Measure_Unit.name>MAW</quantity_Measure_Unit.name><curveType>A03</curveType>"
+          + (psr ? "<MktPSRType><psrType>" + psr + "</psrType></MktPSRType>" : "") + "<Period><timeInterval><start>" + time(q.get("periodStart")) + "</start><end>"
+          + time(q.get("periodEnd")) + "</end></timeInterval><resolution>PT15M</resolution><Point><position>1</position><quantity>" + value + "</quantity></Point></Period></TimeSeries>";
+        const area = (tag, code) => "<" + tag + ".mRID>" + code + "</" + tag + ".mRID>";
+        const rows = endpoint === "A75" ? [series(area("inBiddingZone_Domain", from), "B04", 150),
+            ...(from === ${JSON.stringify(EIC.FR)} ? [] : [series(area("inBiddingZone_Domain", from), "B16", 30)])]
+          : endpoint === "A65" ? [series(area("outBiddingZone_Domain", from), "", 510)]
+          : [series(area("in_Domain", from) + area("out_Domain", to), "", from === ${JSON.stringify(EIC.DE)} ? 20 : 0)];
+        return new Response("<GL_MarketDocument><type>" + endpoint + "</type>" + rows.join("") + "</GL_MarketDocument>");
       };`);
     const r = spawnSync(process.execPath, ["--import", "./mock.mjs", "scripts/collect.mjs", ...args],
-      { cwd: root, encoding: "utf8", timeout: 20000, env: { ...process.env, EPIAS_USERNAME: epias ? "deneme" : "", EPIAS_PASSWORD: epias ? "deneme" : "", GITHUB_ACTIONS: "" } });
+      { cwd: root, encoding: "utf8", timeout: 20000, env: { ...process.env, ENTSOE_TOKEN: "gizli-anahtar", EPIAS_USERNAME: epias ? "deneme" : "", EPIAS_PASSWORD: epias ? "deneme" : "", GITHUB_ACTIONS: "" } });
     const read = (date) => JSON.parse(readFileSync(join(dir, `${date}.json`), "utf8"));
     let index = null;
     try { index = JSON.parse(readFileSync(join(root, "public/data/index.json"), "utf8")); } catch {}
@@ -90,11 +95,13 @@ test("Olağan kesinleştirme, bekleyen gün yoksa sırası gelen günleri tek ar
     finalDay("2026-02-18", "2026-02-19T01:00:00Z"), finalDay("2026-02-16", "2026-02-17T01:00:00Z"),
     finalDay("2026-02-05", "2026-02-08T22:00:00Z"),
   ];
-  const r = run(days, "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=energy-charts"]);
+  const r = run(days, "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.equal(r.requests.filter((x) => x.includes(" public_power ")).length, europe.length);
-  assert.equal(r.requests.filter((x) => x.includes(" cbet ")).length, europe.length);
-  assert.ok(r.requests.filter((x) => /public_power |cbet /.test(x)).every((x) => x.endsWith("2026-02-04T21:00Z 2026-02-16T20:59Z")));
+  for (const type of ["A75", "A65"]) assert.equal(r.requests.filter((x) => x.includes(` ${type} `)).length, europe.length);
+  const trades = r.requests.filter((x) => x.includes(" A09 "));
+  assert.equal(trades.length, 140); // 70 sınır, iki yön; iki ülkede geçen sınır bir kez istenir
+  assert.ok(r.requests.filter((x) => / A(75|65|09) /.test(x)).every((x) => x.endsWith("202602042100 202602162100")));
+  assert.doesNotMatch(r.stdout + r.stderr, /gizli-anahtar/);
   assert.equal(r.days["2026-02-16"].zones.DE.generation.solar[50], 30);
   assert.equal(r.days["2026-02-05"].zones.DE.generation.solar[50], 30);
   assert.deepEqual(r.days["2026-02-18"], days[0]);
@@ -102,7 +109,7 @@ test("Olağan kesinleştirme, bekleyen gün yoksa sırası gelen günleri tek ar
 
 test("Yeniden toplama yanlış sıfırı değiştirir; kaynakta olmayan değer, tahmin ve fiyat korunur", () => {
   const days = ["2026-02-10", "2026-02-11", "2026-02-12"].map((date) => finalDay(date, `${date}T23:30:00Z`));
-  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=energy-charts"]);
+  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   for (const date of ["2026-02-10", "2026-02-11"]) {
     const { meta, zones } = r.days[date];
@@ -112,7 +119,7 @@ test("Yeniden toplama yanlış sıfırı değiştirir; kaynakta olmayan değer, 
     assert.deepEqual(zones.DE.generation.solar, row(30));
     assert.deepEqual(zones.DE.generation.gas, row(150));
     assert.deepEqual(zones.DE.demand, row(510));
-    assert.deepEqual(zones.DE.trade, { net: row(20), partners: { AT: row(20) }, kind: "scheduled" });
+    assert.deepEqual(zones.DE.trade, { net: row(20 * PARTNERS.DE.length), partners: germanPartners, kind: "scheduled" });
     assert.deepEqual(zones.FR.generation.solar, row(0)); // kaynak bu türü vermedi
     assert.deepEqual(zones.DE.price.eur, row(42));
     assert.deepEqual(zones.DE.forecast, { wind: row(9) });
@@ -122,19 +129,33 @@ test("Yeniden toplama yanlış sıfırı değiştirir; kaynakta olmayan değer, 
   assert.equal(r.index.collected["2026-02-12"], "2026-02-12T23:30:00Z");
 });
 
+test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E değeriyle değiştirilmez", () => {
+  const old = finalDay("2026-02-10", "2026-02-10T23:30:00Z");
+  const own = finalDay("2026-02-11", "2026-02-11T23:30:00Z", (day) => { day.meta.attribution[0].id = "entsoe"; });
+  const r = run([old, own], "2026-02-20T12:00:00Z", ["--renew", "2026-02-10:2026-02-11", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  for (const zone of ["NL", "CH"]) {
+    assert.deepEqual(r.days["2026-02-10"].zones[zone], old.zones[zone]);
+    assert.deepEqual(r.days["2026-02-11"].zones[zone].demand, row(510));
+  }
+  assert.deepEqual(r.days["2026-02-10"].zones.DE.demand, row(510));
+  const zones = r.days["2026-02-10"].meta.attribution.find((entry) => entry.id === "entsoe").zones;
+  assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
+});
+
 test("Kaynak kesintisinde ve ticaret alınamadığında gün değişmez, elle istenen iş başarısız olur", () => {
-  for (const broken of ["public_power", "cbet"]) {
+  for (const broken of ["A75", "A09"]) {
     const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z")];
-    const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=energy-charts"], { broken });
+    const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=entsoe"], { broken });
     assert.equal(r.status, 1);
     assert.deepEqual(r.days["2026-02-10"], days[0]);
   }
 });
 
 test("Kaynağın artık vermediği komşunun ticareti silinmez", () => {
-  const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z", (d) => { d.zones.DE.trade.partners.PL = row(3); })];
-  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=energy-charts"]);
-  assert.deepEqual(r.days["2026-02-10"].zones.DE.trade.partners, { AT: row(20), PL: row(3) });
+  const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z", (d) => { d.zones.DE.trade.partners.UA = row(3); })];
+  const r = run(days, "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=entsoe"]);
+  assert.deepEqual(r.days["2026-02-10"].zones.DE.trade.partners, { ...germanPartners, UA: row(3) });
 });
 
 test("Türkiye'nin rüzgâr tahmininde kaynağın artık vermediği adım silinmez", () => {
