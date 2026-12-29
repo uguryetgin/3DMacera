@@ -125,6 +125,11 @@ test("Talep ve rüzgâr/güneş tahmini", () => {
   assert.equal(entsoe.convertForecast({ none: true }, "DE", start, 4, 15), null);
 });
 
+test("Talep: ülkenin tüketimi sıfır olamaz, sıfır yazılan adım boş kalır", () => {
+  const load = entsoe.parse(xml("A65", [{ to: 60, points: [[1, 500], [2, 0], [3, 510], [4, 520]] }]), "A65");
+  assert.deepEqual(entsoe.convertLoad(load, "DE", start, 4, 15), [500, null, 510, 520]);
+});
+
 test("Ticaret: ithalat artı, ihracat eksi; bir sınırı eksik adımda toplam yazılmaz", () => {
   const flow = (to, from, points, end = 60) => entsoe.parse(xml("A09", [{ area: entsoe.EIC[to], out: entsoe.EIC[from], to: end, points }]), "A09");
   const flows = new Map([

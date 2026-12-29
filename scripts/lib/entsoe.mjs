@@ -7,19 +7,25 @@ export const API = "https://web-api.tp.entsoe.eu/api";
 // Alan kodları (EIC). Ülke kodu olmayanlar teklif bölgeleridir.
 export const EIC = {
   AL: "10YAL-KESH-----5", AT: "10YAT-APG------L", BA: "10YBA-JPCC-----D", BE: "10YBE----------2", BG: "10YCA-BULGARIA-R",
-  CH: "10YCH-SWISSGRIDZ", CZ: "10YCZ-CEPS-----N", DE: "10Y1001A1001A83F", DK: "10Y1001A1001A65H", DK1: "10YDK-1--------W",
+  CH: "10YCH-SWISSGRIDZ", CY: "10YCY-1001A0003J", CZ: "10YCZ-CEPS-----N", DE: "10Y1001A1001A83F", DK: "10Y1001A1001A65H", DK1: "10YDK-1--------W",
   DK2: "10YDK-2--------M", EE: "10Y1001A1001A39I", ES: "10YES-REE------0", FI: "10YFI-1--------U", FR: "10YFR-RTE------C",
-  GB: "10YGB----------A", GR: "10YGR-HTSO-----Y", HR: "10YHR-HEP------M", HU: "10YHU-MAVIR----U", IE: "10YIE-1001A00010",
+  GB: "10YGB----------A", GE: "10Y1001A1001B012", GR: "10YGR-HTSO-----Y", HR: "10YHR-HEP------M", HU: "10YHU-MAVIR----U", IE: "10YIE-1001A00010",
   IT: "10YIT-GRTN-----B", LT: "10YLT-1001A0008Q", LU: "10YLU-CEGEDEL-NQ", LV: "10YLV-1001A00074", MD: "10Y1001A1001A990",
   ME: "10YCS-CG-TSO---S", MK: "10YMK-MEPSO----8", MT: "10Y1001A1001A93C", NL: "10YNL----------L", NO: "10YNO-0--------C",
   NO1: "10YNO-1--------2", NO2: "10YNO-2--------T", NO3: "10YNO-3--------J", NO4: "10YNO-4--------9", NO5: "10Y1001A1001A48H",
   PL: "10YPL-AREA-----S", PT: "10YPT-REN------W", RO: "10YRO-TEL------P", RS: "10YCS-SERBIATSOV", SE: "10YSE-1--------K",
   SE3: "10Y1001A1001A46L", SE4: "10Y1001A1001A47J", SI: "10YSI-ELES-----O", SK: "10YSK-SEPS-----K", TR: "10YTR-TEIAS----W",
-  UA: "10Y1001C--000182",
+  UA: "10Y1001C--000182", XK: "10Y1001C--00100H",
 };
+
+// Üretimi ve talebi yayımlanmayan, yalnız sınır ticareti bilinen ülkeler (Aralık 2026)
+export const TRADE_ONLY = ["MT", "UA"];
 
 // Planlanan ticaretin yayımlandığı komşular
 export const PARTNERS = {
+  AL: ["GR", "ME", "XK"], BA: ["HR", "ME", "RS"], CY: [], GE: ["TR"], LU: ["DE"], MD: ["RO", "UA"], ME: ["AL", "BA", "IT", "RS", "XK"],
+  MK: ["BG", "GR", "RS", "XK"], MT: ["IT"], RS: ["BA", "BG", "HR", "HU", "ME", "MK", "RO", "XK"], UA: ["HU", "MD", "PL", "RO", "SK"],
+  XK: ["AL", "ME", "MK", "RS"],
   AT: ["CZ", "DE", "HU", "IT", "SI", "CH"], BE: ["FR", "DE", "NL", "GB"], BG: ["GR", "MK", "RO", "RS", "TR"],
   CH: ["AT", "FR", "DE", "IT"], CZ: ["AT", "DE", "PL", "SK"],
   DE: ["AT", "BE", "CZ", "DK", "FR", "LU", "NL", "NO", "PL", "SE", "CH"], EE: ["FI", "LV"], ES: ["FR", "PT"], FI: ["EE", "SE"],
@@ -169,7 +175,8 @@ export function convertGeneration(document, zone, sourceIds, startMs, steps, ste
 export function convertLoad(document, zone, startMs, steps, stepMinutes) {
   if (document.none || WITHHELD[zone]?.demand) return new Array(steps).fill(null);
   check(document.series.every((s) => s.from === EIC[zone]));
-  return rounded(toGrid(document.series, startMs, steps, stepMinutes));
+  // Bir ülkenin tüketimi sıfır olamaz; kaynak bilmediği saate bazen sıfır yazıyor (18.12.2026'da Karadağ).
+  return rounded(toGrid(document.series, startMs, steps, stepMinutes)).map((value) => value || null);
 }
 
 export function convertForecast(document, zone, startMs, steps, stepMinutes) {

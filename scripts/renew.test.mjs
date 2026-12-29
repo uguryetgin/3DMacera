@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ZONES, SOURCES } from "../src/config.js";
-import { EIC, PARTNERS } from "./lib/entsoe.mjs";
+import { EIC, PARTNERS, TRADE_ONLY } from "./lib/entsoe.mjs";
+import { FILTERS } from "./lib/smard.mjs";
 
 const europe = Object.values(ZONES).filter((c) => !["TR", "GB", "DK"].includes(c));
 const row = (v) => Array(96).fill(v);
@@ -97,9 +98,9 @@ test("Olağan kesinleştirme, bekleyen gün yoksa sırası gelen günleri tek ar
   ];
   const r = run(days, "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  for (const type of ["A75", "A65"]) assert.equal(r.requests.filter((x) => x.includes(` ${type} `)).length, europe.length);
+  for (const type of ["A75", "A65"]) assert.equal(r.requests.filter((x) => x.includes(` ${type} `)).length, europe.length - TRADE_ONLY.length);
   const trades = r.requests.filter((x) => x.includes(" A09 "));
-  assert.equal(trades.length, 140); // 70 sınır, iki yön; iki ülkede geçen sınır bir kez istenir
+  assert.equal(trades.length, 162); // 81 sınır, iki yön; iki ülkede geçen sınır bir kez istenir
   assert.ok(r.requests.filter((x) => / A(75|65|09) /.test(x)).every((x) => x.endsWith("202602042100 202602162100")));
   assert.doesNotMatch(r.stdout + r.stderr, /gizli-anahtar/);
   assert.equal(r.days["2026-02-16"].zones.DE.generation.solar[50], 30);
@@ -151,6 +152,38 @@ test("Önceki günlerde üretimi olan bir tür bütün gün boşsa ülke geç ge
   assert.deepEqual(r.days["2026-02-18"].zones.DE.generation.gas, row(100)); // dolu değer değişmez
   assert.deepEqual(r.days["2026-02-18"].zones.FR, last.zones.FR);
   assert.ok(r.requests.length > 0 && r.requests.every((x) => x.includes(EIC.DE)), r.requests.join());
+});
+
+test("Haritaya sonradan eklenen ülke yeniden toplanan güne gelir; yalnız ticareti olan ülkenin üretimi istenmez", () => {
+  const day = finalDay("2026-02-10", "2026-02-10T23:30:00Z", ({ zones }) => { for (const id of ["BA", "UA", "MT"]) delete zones[id]; });
+  const r = run([day], "2026-02-20T12:00:00Z", ["--renew", "2026-02-10", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const { BA, UA, MT } = r.days["2026-02-10"].zones;
+  assert.deepEqual(BA.generation.gas, row(150));
+  assert.deepEqual(BA.demand, row(510));
+  assert.deepEqual(Object.keys(BA.trade.partners).sort(), ["HR", "ME", "RS"]);
+  for (const zone of [UA, MT]) {
+    assert.ok(Object.values(zone.generation).every((values) => values.every((v) => v === null)));
+    assert.deepEqual(zone.demand, row(null));
+    assert.deepEqual(zone.trade.net, row(0));
+  }
+  assert.deepEqual(r.requests.filter((x) => /A75|A65|A69/.test(x) && TRADE_ONLY.some((zone) => x.includes(EIC[zone]))), []);
+});
+
+test("Yalnız ticareti olan ülke boşluk sayılmaz, tamamlama turu başlatmaz", () => {
+  const day = finalDay("2026-02-18", "2026-02-19T01:00:00Z", ({ zones }) => {
+    for (const id of TRADE_ONLY) Object.assign(zones[id], { generation: Object.fromEntries(SOURCES.map((s) => [s.id, row(null)])), demand: row(null) });
+  });
+  const r = run([day], "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.requests, []);
+});
+
+test("Lüksemburg'un fiyatı Almanya ile ortak bölgeden gelir, bölge bir kez istenir", () => {
+  const r = run([finalDay("2026-02-17", "2026-02-19T22:00:00Z")], "2026-02-19T12:00:00Z", ["2026-02-18", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.requests.filter((x) => x.includes("index_quarterhour")).length, Object.keys(FILTERS).length);
+  assert.match(r.stdout, /fiyat DE-LU/);
 });
 
 test("Kaynak kesintisinde ve ticaret alınamadığında gün değişmez, elle istenen iş başarısız olur", () => {

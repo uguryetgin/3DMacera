@@ -13,7 +13,7 @@ export const BIDDING_ZONES = {
   AT: ["AT"], BE: ["BE"], BG: ["BG"], CH: ["CH"], CZ: ["CZ"], DE: ["DE-LU"], DK: ["DK1", "DK2"], EE: ["EE"],
   ES: ["ES"], FI: ["FI"], FR: ["FR"], GR: ["GR"], HR: ["HR"], HU: ["HU"], IE: ["IE(SEM)"],
   IT: ["IT-North", "IT-Centre-North", "IT-Centre-South", "IT-South", "IT-Calabria", "IT-Sardinia", "IT-Sicily"],
-  LT: ["LT"], LV: ["LV"], NL: ["NL"], NO: ["NO1", "NO2", "NO3", "NO4", "NO5"], PL: ["PL"], PT: ["PT"],
+  LT: ["LT"], LU: ["DE-LU"], LV: ["LV"], NL: ["NL"], NO: ["NO1", "NO2", "NO3", "NO4", "NO5"], PL: ["PL"], PT: ["PT"],
   RO: ["RO"], SE: ["SE1", "SE2", "SE3", "SE4"], SI: ["SI"], SK: ["SK"],
 };
 

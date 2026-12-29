@@ -63,15 +63,21 @@ function cleanPolygons(polygons) {
     .filter((poly) => poly.length > 0);
 }
 
+// Natural Earth, Kırım'ı fiilî duruma göre Rusya'da gösterir; haritada uluslararası tanınan sınırla Ukrayna'dadır.
+const CRIMEA = { lon: [32.4, 36.7], lat: [44.3, 46.3] };
+const inCrimea = (polygon) => centerInside(polygon, CRIMEA);
+const russia = geoms.find((g) => g.properties.name === "Russia");
+
 const zoneFeatures = [];
 const landGeoms = [];
 for (const g of geoms) {
-  const code = ZONES[Number(g.id)];
+  const code = ZONES[Number(g.id)] ?? ZONES[g.properties.name];
   if (!code) {
     landGeoms.push(g);
     continue;
   }
   const polys = polygonsOf(feature(topo, g).geometry).filter(inZoneWindow);
+  if (code === "UA") polys.push(...polygonsOf(feature(topo, russia).geometry).filter(inCrimea));
   zoneFeatures.push({
     type: "Feature",
     properties: { id: code },

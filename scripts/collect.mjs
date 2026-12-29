@@ -199,7 +199,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
 
   // 1) Üretim ve talep
   const zones = {};
-  const wanted = Object.values(ZONES).sort().filter((zone) => !NOT_COVERED.has(zone) && (!onlyZones || onlyZones.has(zone)));
+  const wanted = Object.values(ZONES).sort().filter((zone) => !NOT_COVERED.has(zone) && !entsoe.TRADE_ONLY.includes(zone) && (!onlyZones || onlyZones.has(zone)));
   await inParallel(wanted.map((zone) => async () => {
     const [production, load_] = await Promise.all([load("A75", zone), load("A65", zone)]);
     const made = production && convert(zone, () => entsoe.convertGeneration(production, zone, sourceIds, startMs, STEPS, STEP_MINUTES));
@@ -218,13 +218,18 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
 
   // 2) Tahmin ve ticaret
-  const forecasts = () => Object.keys(zones).map((zone) => async () => {
+  const forecasts = () => Object.keys(zones).filter((zone) => !entsoe.TRADE_ONLY.includes(zone)).map((zone) => async () => {
     const document = await load("A69", zone);
     const forecast = document && convert(zone, () => entsoe.convertForecast(document, zone, startMs, STEPS, STEP_MINUTES));
     if (forecast) Object.assign(zones[zone], { forecast, forecastType: "day-ahead" });
     console.log(`  ${zone}  tahmin ${forecast ? Object.keys(forecast).join("+") : "yok"}`);
   });
   async function trades() {
+    // Üretimi ve talebi yayımlanmayan ülke, ticareti geldiyse boş dizilerle yer alır.
+    for (const zone of entsoe.TRADE_ONLY) {
+      const nulls = () => new Array(STEPS).fill(null);
+      zones[zone] = { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: null };
+    }
     const flows = new Map();
     const directions = new Map(); // aynı sınır iki ülkede de geçer, bir kez istenir
     for (const zone of Object.keys(zones)) for (const partner of entsoe.PARTNERS[zone]) for (const [a, b] of entsoe.borderPairs(zone, partner))
@@ -234,6 +239,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
       const result = convert(zone, () => entsoe.convertTrade(zone, entsoe.PARTNERS[zone], flows, startMs, STEPS, STEP_MINUTES));
       for (const note of result?.notes || []) problems.push(`${zone}: ${note}`);
       if (result?.trade) zones[zone].trade = { ...result.trade, kind: "scheduled" };
+      else if (entsoe.TRADE_ONLY.includes(zone)) delete zones[zone];
       console.log(`  ${zone}  ticaret ${result?.trade ? `${Object.keys(result.trade.partners).length} komşu` : "yok"}`);
     }
   }
@@ -245,7 +251,8 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
     const parts = new Map();
     // Türkiye dışındaki tüm ülkelere bakılır (Türkiye'nin fiyatı EPİAŞ'tan gelir).
     const zonesWanted = Object.values(ZONES).sort().filter((zone) => zone !== "TR" && (!onlyZones || onlyZones.has(zone)));
-    await inParallel(zonesWanted.flatMap((zone) => (smard.BIDDING_ZONES[zone] || []).filter((bzn) => bzn in smard.FILTERS)).map((bzn) => async () => {
+    const open = new Set(zonesWanted.flatMap((zone) => (smard.BIDDING_ZONES[zone] || []).filter((bzn) => bzn in smard.FILTERS)));
+    await inParallel([...open].map((bzn) => async () => {
       const index = await fetchJson(smard.indexUrl(bzn));
       const series = [];
       let error = index.error;
@@ -428,7 +435,7 @@ const COLLECTORS = {
 function gapsOf(dayData, sources = ALL_SOURCES) {
   const out = {};
   for (const zone of Object.values(ZONES).sort()) {
-    if (!sources.includes(ownerOf(zone))) continue;
+    if (!sources.includes(ownerOf(zone)) || entsoe.TRADE_ONLY.includes(zone)) continue;
     const data = dayData.zones?.[zone];
     const complete = data && filledSteps(data.demand) === STEPS && generationSteps(data.generation) === STEPS && Object.values(data.generation).every(s => !s.some(Number.isFinite) || filledSteps(s) === STEPS);
     if (!complete) (out[ownerOf(zone)] ??= []).push(zone);

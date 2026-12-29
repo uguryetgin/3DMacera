@@ -231,6 +231,11 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
   **Değişiklik:** üretim türleri yedi sınıfa toplanmıştır (eşleme `scripts/lib/entsoe.mjs` içinde). "Kömür" sınıfı
   linyit, taş kömürü ve kömürden türetilen gazı; "Diğer" sınıfı biyokütle, jeotermal, petrol, atık ve benzerlerini
   içerir. Pompaj tüketimi ve sınır ticareti üretim sayılmaz. Bir türün değeri kaynakta yoksa boş bırakılır, sıfır yazılmaz.
+- Ukrayna ve Malta'nın üretimi ve talebi ENTSO-E'de yayımlanmaz; bu iki ülkenin yalnız planlanan ticareti alınır.
+  Kosova'nın rüzgârı, Sırbistan ve Karadağ'ın güneşi kaynakta ayrı yayımlanmaz, boş kalır. Lüksemburg'daki Vianden
+  pompajlı santrali kaynakta Lüksemburg üretiminde görünmez. Lüksemburg'un fiyatı Almanya ile ortak bölgenin (DE-LU) fiyatıdır.
+- Bosna-Hersek, Sırbistan, Karadağ, Kuzey Makedonya, Arnavutluk, Kosova, Moldova, Kıbrıs, Lüksemburg, Gürcistan,
+  Ukrayna ve Malta 28 Aralık 2026'dan başlayarak toplanır; daha eski günlerde dosyada bulunmayabilir.
 - 29 Aralık 2026'dan önce toplanan günlerde bu veriler [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) kaynaklıdır; her gün dosyası kendi kaynağını `meta.attribution`
   altında yazar.
@@ -248,8 +253,9 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
   (başlıktaki ülke sayısı bunu gösterir); bu ülkelerden biri bir adımda değer vermiyorsa o adım boş bırakılır.
   Böylece eksik veri, toplamı yapay olarak düşmüş göstermez.
 - Ülke sınırları: [Natural Earth](https://www.naturalearthdata.com/) (kamu malı), `world-atlas` paketi üzerinden.
+  Kaynağın fiilî duruma göre Rusya'da gösterdiği Kırım, uluslararası tanınan sınırla Ukrayna'ya eklenmiştir.
 - Bayraklar: [flag-icons](https://github.com/lipis/flag-icons) 7.8.0 (MIT; lisans metni `public/flags/LICENSE.txt`),
-  yalnızca gereken 28 ülkenin 4:3 SVG dosyası `public/flags/` altına kopyalanmıştır; site bunları kendi
+  yalnızca gereken 40 ülkenin 4:3 SVG dosyası `public/flags/` altına kopyalanmıştır; site bunları kendi
   adresinden yükler. Windows bayrak emojisi göstermediği için emoji kullanılmaz.
 - Uydu zemini: NASA Blue Marble ("BlueMarble_ShadedRelief_Bathymetry"), NASA'nın Global Imagery Browse Services
   (GIBS / ESDIS) servisinden; ücret ve erişim kısıtı yoktur. Görsel `scripts/build-basemap.mjs` ile haritanın

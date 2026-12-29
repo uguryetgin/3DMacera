@@ -14,12 +14,15 @@ export const SOURCES = [
   { id: "other", color: "#7a7a7a", ink: "#ffffff", tr: "Diğer", en: "Other" },
 ];
 
-// Haritada veri gösterilen ülkeler: ISO 3166-1 sayısal kodu -> iki harfli kod.
+// Haritada veri gösterilen ülkeler: ISO 3166-1 sayısal kodu -> iki harfli kod. Kosova'nın sayısal kodu yoktur,
+// sınır dosyasındaki adıyla bulunur.
 export const ZONES = {
   250: "FR", 276: "DE", 724: "ES", 620: "PT", 380: "IT", 528: "NL", 56: "BE",
   616: "PL", 752: "SE", 578: "NO", 246: "FI", 208: "DK", 40: "AT", 756: "CH",
   203: "CZ", 826: "GB", 372: "IE", 300: "GR", 642: "RO", 100: "BG", 348: "HU",
   703: "SK", 705: "SI", 191: "HR", 233: "EE", 428: "LV", 440: "LT", 792: "TR",
+  70: "BA", 688: "RS", 499: "ME", 807: "MK", 8: "AL", Kosovo: "XK", 498: "MD", 804: "UA",
+  442: "LU", 196: "CY", 470: "MT", 268: "GE",
 };
 
 // Harita izdüşümü: Avrupa merkezli eşit alanlı (Lambert azimutal). Uydu zemini bu izdüşüme göre önceden
@@ -40,6 +43,7 @@ export const TEXT = {
     allZones: (n) => `${n} ülke`,
     // Toplamın boş kaldığı anda hangi ülkelerin verisinin eksik olduğu
     missingData: (names, n) => (names ? `${names} verisi eksik` : `${n} ülkenin verisi eksik`),
+    notReported: (names) => `${names} kaynakta yok`,
     pendingData: "Veri henüz yayımlanmadı",
     country: "Ülke",
     hint: "Bir ülkenin üzerine gelin ya da seçin.",
@@ -50,6 +54,7 @@ export const TEXT = {
     dataFrom: "Veri",
     changes: "kaynak türleri yedi sınıfa toplanmıştır",
     entsoeCoverage: "Hollanda'nın rüzgâr, güneş, diğer ve tüketim verisi ENTSO-E'de çok eksik olduğu için boş bırakılmıştır; İsviçre'nin güneş ve tüketimi eksik kapsamlı olabilir",
+    tradeOnly: "Ukrayna ve Malta'nın yalnız sınır ticareti yayımlanmaktadır",
     collected: "Veri alınma zamanı",
     toppedUp: "Geç gelen veri eklendi",
     noData: "Veri yok",
@@ -137,6 +142,7 @@ export const TEXT = {
     total: "Total",
     allZones: (n) => `${n} countries`,
     missingData: (names, n) => (names ? `Missing data: ${names}` : `Missing data for ${n} countries`),
+    notReported: (names) => `Not reported by the source: ${names}`,
     pendingData: "Data not yet published",
     country: "Country",
     hint: "Hover over or select a country.",
@@ -147,6 +153,7 @@ export const TEXT = {
     dataFrom: "Data",
     changes: "production types aggregated into seven classes",
     entsoeCoverage: "Wind, solar, other and demand for the Netherlands are left blank because ENTSO-E covers them only partly; solar and demand for Switzerland may be under-reported",
+    tradeOnly: "Only cross-border trade is published for Ukraine and Malta",
     collected: "Data retrieved",
     toppedUp: "Late data added",
     noData: "No data",

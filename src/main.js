@@ -79,7 +79,8 @@ async function init() {
   const hasData = (zone, step) => SOURCES.some(s => day.zones[zone]?.generation?.[s.id]?.[step] != null);
   let liveStep = null;
   if (day.meta.partial) {
-    const enough = Math.max(1, Math.ceil(Object.keys(day.zones).length * 0.8));
+    const reporting = zoneIds.filter((zone) => SOURCES.some((s) => day.zones[zone]?.generation?.[s.id]?.some((v) => v != null)));
+    const enough = Math.max(1, Math.ceil(reporting.length * 0.8));
     for (let i = stepCount - 1; i >= 0 && liveStep === null; i--) {
       if (zoneIds.filter((zone) => hasData(zone, i)).length >= enough) liveStep = i;
     }
@@ -343,6 +344,7 @@ async function init() {
     });
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (sources.some((source) => source.id === "entsoe" && source.zones?.some((zone) => zone === "NL" || zone === "CH"))) footer.append(`${t.entsoeCoverage}. `);
+    if (day.zones.UA || day.zones.MT) footer.append(`${t.tradeOnly}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.collectedAt))}. `);
     if (day.meta.toppedUpAt) footer.append(`${t.toppedUp}: ${fmt.stamp.format(Date.parse(day.meta.toppedUpAt))}. `);
     footer.append(`${t.boundaries}. ${t.flagsCredit}.`);
@@ -433,7 +435,14 @@ async function init() {
     $("mix-scope").textContent = id ? nameOf(id) : `${t.total} · ${t.allZones(mix.count)}${both ? ` · ${t.withTR}` : ""}`;
     const incomplete = !mix.missing && mix.values.includes(null);
     $("mix-total").textContent = mix.missing ? "—" : fmt.gw.format(mix.total / 1000) + (incomplete ? "*" : "");
-    if (incomplete) $("mix-scope").textContent += " · " + t.missingData(mix.values.flatMap((v,i) => v == null ? [sourceName(SOURCES[i])] : []).join(", "));
+    if (incomplete) {
+      // Bütün gün boş kalan tür kaynakta yoktur (ülkede santrali olmayabilir); yalnız bu anda boş kalanın verisi eksiktir.
+      const empty = SOURCES.filter((s, i) => mix.values[i] == null);
+      const absent = (s) => !listOf(id).some((z) => day.zones[z]?.generation?.[s.id]?.some((v) => v != null));
+      const names = (list) => list.map(sourceName).join(", ");
+      const [never, now] = [empty.filter(absent), empty.filter((s) => !absent(s))];
+      $("mix-scope").textContent += (now.length ? ` · ${t.missingData(names(now))}` : "") + (never.length ? ` · ${t.notReported(names(never))}` : "");
+    }
     fillBar($("mix-bar"), mix);
     $("mix-ex").hidden = !both;
     if (both) {
