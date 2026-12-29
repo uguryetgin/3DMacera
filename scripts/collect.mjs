@@ -436,6 +436,31 @@ function gapsOf(dayData, sources = ALL_SOURCES) {
   return out;
 }
 
+// Bütün gün boş kalan, ama önceki yedi günün birinde üretimi olan türler: kaynak o türü henüz yayımlamamıştır
+// (28.12.2026'da Almanya'nın rüzgârı ve güneşi). Ülkeleri gapsOf biçiminde verir.
+function silentOf(date, dayData, sources = ALL_SOURCES) {
+  const seen = {};
+  for (let back = 1; back <= 7; back++) {
+    const file = dayFile(turkeyDate(startOf(date) - back * DAY_MS + DAY_MS / 2));
+    if (!existsSync(file)) continue;
+    for (const [zone, data] of Object.entries(JSON.parse(readFileSync(file)).zones)) {
+      for (const [id, row] of Object.entries(data.generation || {})) if (row.some((v) => v > 0)) (seen[zone] ??= new Set()).add(id);
+    }
+  }
+  const out = {};
+  for (const zone of Object.values(ZONES).sort()) {
+    if (!sources.includes(ownerOf(zone))) continue;
+    if ([...(seen[zone] ?? [])].some((id) => filledSteps(dayData.zones?.[zone]?.generation?.[id]) === 0)) (out[ownerOf(zone)] ??= []).push(zone);
+  }
+  return out;
+}
+
+function allGapsOf(date, dayData, sources) {
+  const gaps = gapsOf(dayData, sources);
+  for (const [source, silent] of Object.entries(silentOf(date, dayData, sources))) gaps[source] = [...new Set([...(gaps[source] ?? []), ...silent])].sort();
+  return gaps;
+}
+
 // Hedef dizide boş (null) olan adımları taze diziden doldurur; dolu adıma dokunmaz. Dönüş: doldurulan adım sayısı.
 function fillMissing(target, fresh) {
   if (!Array.isArray(target) || !Array.isArray(fresh)) return 0;
@@ -705,7 +730,7 @@ function patchDays(count) {
     // Geç gelen veri: gün bittikten sonraki belirli saat aralıklarında, eksik adımı olan ülkeler tamamlanır.
     const hours = (Date.now() - (startOf(date) + DAY_MS)) / 3600000;
     if (!TOP_UP_WINDOWS_H.some(([from, to]) => hours >= from && hours < to)) continue;
-    const gaps = gapsOf({ zones }, requestedSources);
+    const gaps = allGapsOf(date, { zones }, requestedSources);
     if (Object.keys(gaps).length > 0) out.push({ date, topUp: gaps });
   }
   return out;
@@ -807,7 +832,7 @@ if (pendingArg > 0) {
       process.exitCode = 1;
       continue;
     }
-    const gaps = gapsOf(existing, requestedSources);
+    const gaps = allGapsOf(date, existing, requestedSources);
     if (Object.keys(gaps).length === 0) {
       console.log(`${date}: eksik adım yok`);
       continue;

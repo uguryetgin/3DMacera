@@ -141,6 +141,18 @@ test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E de�
   assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
 });
 
+test("Önceki günlerde üretimi olan bir tür bütün gün boşsa ülke geç gelen veriyle tamamlanır", () => {
+  const before = finalDay("2026-02-16", "2026-02-19T22:00:00Z", (day) => { day.zones.DE.generation.solar = row(10); });
+  const between = finalDay("2026-02-17", "2026-02-18T01:00:00Z", (day) => { day.zones.DE.generation.solar = row(null); });
+  const last = finalDay("2026-02-18", "2026-02-19T01:00:00Z", (day) => { day.zones.DE.generation.solar = row(null); });
+  const r = run([before, between, last], "2026-02-19T23:30:00Z", ["--finalize=2", "--max=1", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.days["2026-02-18"].zones.DE.generation.solar, row(30));
+  assert.deepEqual(r.days["2026-02-18"].zones.DE.generation.gas, row(100)); // dolu değer değişmez
+  assert.deepEqual(r.days["2026-02-18"].zones.FR, last.zones.FR);
+  assert.ok(r.requests.length > 0 && r.requests.every((x) => x.includes(EIC.DE)), r.requests.join());
+});
+
 test("Kaynak kesintisinde ve ticaret alınamadığında gün değişmez, elle istenen iş başarısız olur", () => {
   for (const broken of ["A75", "A09"]) {
     const days = [finalDay("2026-02-10", "2026-02-10T23:30:00Z")];
