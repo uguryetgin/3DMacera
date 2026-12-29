@@ -158,6 +158,36 @@ test("Aynı kaynaktan daha önce yazılmış eksik kapsamlı değer gün yeniden
   assert.equal(r.days["2026-02-18"].zones.NL.forecast, undefined);
 });
 
+test("Yenileme turu Bosna-Hersek'in eksik kapsamlı değerlerini geri getirmez, kalanını siler", () => {
+  // Ülke, önceki kaynaktan toplanmış güne sonradan ENTSO-E ile eklendi (15 ve 26 Aralık 2026 dosyaları gibi).
+  const mixed = (date, collectedAt, wind, demand) => finalDay(date, collectedAt, (day) => {
+    day.meta.attribution[0].zones = europe.filter((zone) => zone !== "BA");
+    day.meta.attribution.push({ id: "entsoe", zones: ["BA"] });
+    Object.assign(day.zones.BA.generation, { wind: row(wind), solar: row(wind), other: row(wind) });
+    day.zones.BA.demand = row(demand);
+  });
+  const days = [mixed("2026-02-16", "2026-02-17T01:00:00Z", 3, 250), mixed("2026-02-05", "2026-02-08T22:00:00Z", null, null)]; // 3. ve 14. gün
+  const r = run(days, "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  for (const date of ["2026-02-16", "2026-02-05"]) {
+    const { BA, DE } = r.days[date].zones;
+    assert.deepEqual([BA.generation.wind, BA.generation.solar, BA.generation.other, BA.demand], Array(4).fill(row(null)), date);
+    assert.deepEqual([BA.generation.gas, DE.generation.solar, DE.demand], [row(150), row(30), row(510)], date);
+  }
+});
+
+test("Tamamlama turu Bosna-Hersek'in boş bırakılan değerlerini doldurmaz", () => {
+  const day = finalDay("2026-02-18", "2026-02-19T01:00:00Z", ({ zones, meta }) => {
+    meta.attribution[0].id = "entsoe";
+    Object.assign(zones.BA.generation, { wind: row(null), solar: row(null), other: row(null) });
+    zones.BA.demand = row(null);
+  });
+  const r = run([day], "2026-02-19T23:30:00Z", ["--finalize=2", "--max=1", "--source=entsoe"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(r.requests.some((x) => x.includes(EIC.BA)), "ülke sorulmadı");
+  assert.deepEqual(r.days["2026-02-18"].zones.BA, day.zones.BA);
+});
+
 test("Önceki günlerde üretimi olan bir tür bütün gün boşsa ülke geç gelen veriyle tamamlanır", () => {
   const before = finalDay("2026-02-16", "2026-02-19T22:00:00Z", (day) => { day.zones.DE.generation.solar = row(10); });
   const between = finalDay("2026-02-17", "2026-02-18T01:00:00Z", (day) => { day.zones.DE.generation.solar = row(null); });
@@ -190,7 +220,7 @@ test("Yalnız ticareti olan ülke boşluk sayılmaz, tamamlama turu başlatmaz",
   const day = finalDay("2026-02-18", "2026-02-19T01:00:00Z", ({ zones }) => {
     for (const id of TRADE_ONLY) Object.assign(zones[id], { generation: Object.fromEntries(SOURCES.map((s) => [s.id, row(null)])), demand: row(null) });
   });
-  const r = run([day], "2026-02-19T23:30:00Z", ["--finalize=1", "--max=1", "--source=entsoe"]);
+  const r = run([day], "2026-02-19T23:30:00Z", ["--finalize=2", "--max=1", "--source=entsoe"]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.deepEqual(r.requests, []);
 });
