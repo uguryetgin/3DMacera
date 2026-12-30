@@ -34,7 +34,7 @@ function finalDay(date, collectedAt, change = () => {}) {
 
 // Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30 (Fransa'da yok),
 // talep 510 ve Almanya'nın her komşusundan 20 MW ithalatını verir.
-function run(days, now, args, { broken = "", epias = null } = {}) {
+function run(days, now, args, { broken = "", epias = null, forecast = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
     for (const f of ["package.json", "src", "scripts"])
@@ -61,6 +61,7 @@ function run(days, now, args, { broken = "", epias = null } = {}) {
         const area = (tag, code) => "<" + tag + ".mRID>" + code + "</" + tag + ".mRID>";
         const rows = endpoint === "A75" ? [series(area("inBiddingZone_Domain", from), "B04", 150),
             ...(from === ${JSON.stringify(EIC.FR)} ? [] : [series(area("inBiddingZone_Domain", from), "B16", 30)])]
+          : endpoint === "A69" && ${forecast} ? [["B19", 12], ["B16", 8]].map(([psr, value]) => series(area("inBiddingZone_Domain", from), psr, value))
           : endpoint === "A65" ? [series(area("outBiddingZone_Domain", from), "", 510)]
           : [series(area("in_Domain", from) + area("out_Domain", to), "", from === ${JSON.stringify(EIC.DE)} ? 20 : 0)];
         return new Response("<GL_MarketDocument><type>" + endpoint + "</type>" + rows.join("") + "</GL_MarketDocument>");
@@ -140,6 +141,21 @@ test("Önceki kaynaktan gelen Hollanda ve İsviçre, eksik kapsamlı ENTSO-E de�
   assert.deepEqual(r.days["2026-02-10"].zones.DE.demand, row(510));
   const zones = r.days["2026-02-10"].meta.attribution.find((entry) => entry.id === "entsoe").zones;
   assert.deepEqual([zones.includes("DE"), zones.includes("NL"), zones.includes("CH")], [true, false, false]);
+});
+
+test("Önceki kaynaktan gelen günde tahmin de yenilenir; hiçbir değeri kalmayan ülke o kaynağın atfından çıkar", () => {
+  const former = finalDay("2026-02-05", "2026-02-06T01:00:00Z"), current = finalDay("2026-02-06", "2026-02-07T01:00:00Z", ({ meta }) => {
+    meta.attribution[0].id = "entsoe";
+  });
+  former.zones.PL.generation.coal = row(40); // ENTSO-E'nin vermediği tür: eski değer durur, atıf da kalır
+  const r = run([former, current], "2026-02-19T23:30:00Z", ["--renew", "2026-02-05:2026-02-06", "--source=entsoe"], { forecast: true });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const { zones, meta } = r.days["2026-02-05"];
+  assert.deepEqual([zones.DE.forecast.wind, zones.DE.forecast.solar], [row(12), row(8)]);
+  assert.deepEqual(zones.NL.forecast, { wind: row(9) });
+  const kept = meta.attribution.find(({ id }) => id === "former").zones;
+  assert.deepEqual(["DE", "PL", "NL", "CH"].map((zone) => kept.includes(zone)), [false, true, true, true]);
+  assert.deepEqual(r.days["2026-02-06"].zones.DE.forecast, { wind: row(9) }); // güncel kaynağın tahmini değişmez, yeniden istenmez
 });
 
 test("Aynı kaynaktan daha önce yazılmış eksik kapsamlı değer gün yeniden toplanınca silinir, önceki kaynağınki kalır", () => {

@@ -27,6 +27,7 @@
 //                    (ör. --topup 2026-12-14; --source= ile yalnızca belirli kaynaklar)
 //   --renew          belirtilen kesinleşmiş günlerin üretim, talep ve ticaretini kaynakların güncel değerleriyle
 //                    değiştirir, gün kesin kalır; aralık da yazılabilir (ör. --renew 2026-12-04:2026-12-27).
+//                    Tahmin yalnızca artık kullanılmayan kaynaktan gelmişse yenilenir.
 //                    --finalize bunu her gün için 3. ve 14. günde kendiliğinden yapar
 // Çıktı:     public/data/days/<tarih>.json ve public/data/index.json
 // Bir "gün", Türkiye saatiyle 00:00-24:00 arasıdır.
@@ -168,7 +169,7 @@ async function inParallel(jobs) {
 // onlyZones: yalnızca bu ülkelerin üretim ve talebi istenir (Set) ya da null (hepsi).
 // span: yeniden toplamada { startMs, endMs, responses }. Günler tek tek değil bu aralıkla bir kez istenir; yanıt
 // bellekte kalır, her gün kendi bölümünü okur. Üretim, talep ve ticaret alınır; tahmin yeniden istenmez.
-async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZones = null, span = null }) {
+async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZones = null, span = null, renewForecasts = false }) {
   if (!process.env.ENTSOE_TOKEN) return { skipped: "ENTSOE_TOKEN ortam değişkeni tanımlı değil" };
   const from = span?.startMs ?? startMs, to = span?.endMs ?? startMs + DAY_MS;
   // Yarım kalan yanıtla gün kesinleşmez, bir sonraki çalışmada yeniden denenir. Tek bir ülkenin takılması günü
@@ -284,6 +285,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   }
   if (extras) await Promise.all([inParallel(forecasts()), trades(), prices()]);
   else {
+    if (renewForecasts) await inParallel(forecasts());
     if (span) await trades();
     if (priceRetry?.size) await prices(priceRetry);
   }
@@ -560,6 +562,8 @@ async function collectDay(date, options) {
     const sourceOptions = { ...options, extras: wantsExtras(source) };
     // Tahmin ve ticaret yeniden istenmiyorsa, fiyatı eksik kalan ülkelerin fiyatı yine de denenir.
     if (source === "entsoe" && !sourceOptions.extras) sourceOptions.priceRetry = priceGaps(previous);
+    // Tahmin gün içinde değişmediği için yeniden istenmez; önceki kaynaktan gelmişse yenisi alınır.
+    sourceOptions.renewForecasts = Boolean(options.span) && Object.keys(zones).some((zone) => ownerOf(zone) === source && fromFormer(zone));
     const result = await COLLECTORS[source](date, startMs, sourceOptions);
     if (result.skipped) {
       console.log(`  ${source} atlandı: ${result.skipped}`);
@@ -580,6 +584,8 @@ async function collectDay(date, options) {
       const fresh = result.zones[zone], before = zones[zone];
       if (before) {
         if (source === "entsoe" && !fromFormer(zone)) entsoe.withhold(zone, before);
+        const measured = () => JSON.stringify([fresh.generation, fresh.demand, fresh.trade, fresh.forecast]);
+        const own = measured();
         fillMissing(fresh.demand, before.demand);
         if (fresh.generation) fillGeneration(fresh.generation, before.generation);
         for (const key of ["price", "trade", "forecast", "forecastType"]) {
@@ -595,6 +601,13 @@ async function collectDay(date, options) {
           for (const [partner, values] of Object.entries(before.trade?.partners || {})) {
             if (fresh.trade.partners[partner]) fillMissing(fresh.trade.partners[partner], values);
             else fresh.trade.partners[partner] = values;
+          }
+        }
+        // Önceki kaynağın hiçbir değeri kalmadıysa ülke o kaynağın atfından çıkar.
+        if (options.span && measured() === own) {
+          for (const [id, entry] of attribution) if (!ATTRIBUTION[id] && entry.zones) {
+            entry.zones = entry.zones.filter((name) => name !== zone);
+            if (entry.zones.length === 0) attribution.delete(id);
           }
         }
       }
