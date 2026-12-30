@@ -34,7 +34,7 @@ function finalDay(date, collectedAt, change = () => {}) {
 
 // Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30 (Fransa'da yok), Almanya'da rüzgâr 25,
 // talep 510 ve Almanya'nın her komşusundan 20 MW ithalatını verir.
-function run(days, now, args, { broken = "", epias = null, forecast = false, germany = null } = {}) {
+function run(days, now, args, { broken = "", epias = null, forecast = false, germany = null, denmark = null, ireland = null, silent = "" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
     for (const f of ["package.json", "src", "scripts"])
@@ -60,6 +60,23 @@ function run(days, now, args, { broken = "", epias = null, forecast = false, ger
           const data = date ? Array.from({ length: 96 }, (_, i) => ({ START_ZEIT: iso(first + i * 900000), END_ZEIT: iso(first + (i + 1) * 900000), [field]: String(germany.tennet) })) : [];
           return new Response('<form id="dateForm" action="' + url.pathname + '?gonder=1"><input name="tx_tennetcw_transparency[sDate]" value="" /></form><script>var data = ' + JSON.stringify(data) + ';</script>');
         }
+        const ireland = ${JSON.stringify(ireland)};
+        if (url.host === "www.smartgriddashboard.com") {
+          console.log("istek eirgrid " + q.get("dateFrom") + " " + q.get("dateTo"));
+          if (!ireland) return new Response("", { status: 403 });
+          const first = Date.parse(q.get("dateFrom") + "T00:00:00Z"), month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+          return Response.json({ Rows: Object.entries(ireland).flatMap(([FieldName, Value]) => Array.from({ length: 192 }, (_, i) => {
+            const [y, m, d, time] = new Date(first + i * 900000).toISOString().slice(0, 19).split(/[-T]/);
+            return { FieldName, Region: "ROI", Value, EffectiveTime: d + "-" + month[m - 1] + "-" + y + " " + time };
+          })) });
+        }
+        const denmark = ${JSON.stringify(denmark)};
+        if (denmark && url.host === "api.energidataservice.dk") {
+          console.log("istek " + endpoint);
+          if (denmark[endpoint] == null) return new Response("", { status: 404 });
+          const from = Date.parse(q.get("start") + "Z"), five = endpoint === "ElectricityProdex5MinRealtime", time = five ? "Minutes5UTC" : endpoint === "GenerationProdTypeExchange" ? "TimeUTC" : "HourUTC";
+          return Response.json({ records: Array.from({ length: five ? 288 : 24 }, (_, i) => ["DK1", "DK2"].map((PriceArea) => ({ PriceArea, [time]: new Date(from + i * (five ? 300000 : 3600000)).toISOString().slice(0, 19), ...denmark[endpoint] }))).flat() });
+        }
         const area_ = url.pathname.match(/chart_data\\/(4067|4068|1225)\\/(\\w+)\\/(index)?/);
         if (germany && area_) {
           const week = Date.parse("2026-02-15T23:00:00Z");
@@ -73,8 +90,9 @@ function run(days, now, args, { broken = "", epias = null, forecast = false, ger
           + (psr ? "<MktPSRType><psrType>" + psr + "</psrType></MktPSRType>" : "") + "<Period><timeInterval><start>" + time(q.get("periodStart")) + "</start><end>"
           + time(q.get("periodEnd")) + "</end></timeInterval><resolution>PT15M</resolution><Point><position>1</position><quantity>" + value + "</quantity></Point></Period></TimeSeries>";
         const area = (tag, code) => "<" + tag + ".mRID>" + code + "</" + tag + ".mRID>";
-        const rows = endpoint === "A75" ? [series(area("inBiddingZone_Domain", from), "B04", 150),
-            ...(from === ${JSON.stringify(EIC.FR)} || (${JSON.stringify(germany)} && from === ${JSON.stringify(EIC.DE)}) ? [] : [series(area("inBiddingZone_Domain", from), "B16", 30)]),
+        const silent = ${JSON.stringify(silent ? EIC[silent] : "")};
+        const rows = silent && [q.get("in_Domain"), q.get("outBiddingZone_Domain")].includes(silent) && endpoint !== "A09" ? [] : endpoint === "A75" ? [series(area("inBiddingZone_Domain", from), "B04", 150),
+            ...(from === ${JSON.stringify(EIC.FR)} || (${JSON.stringify(germany)} && from === ${JSON.stringify(EIC.DE)}) ? [] : [series(area("inBiddingZone_Domain", from), from === ${JSON.stringify(EIC.IE)} ? "B19" : "B16", 30)]),
             ...(!${JSON.stringify(germany)} && from === ${JSON.stringify(EIC.DE)} ? [series(area("inBiddingZone_Domain", from), "B19", 25)] : [])]
           : endpoint === "A69" && ${forecast} ? [["B19", 12], ["B16", 8]].map(([psr, value]) => series(area("inBiddingZone_Domain", from), psr, value))
           : endpoint === "A65" ? [series(area("outBiddingZone_Domain", from), "", 510)]
@@ -347,4 +365,60 @@ test("Sonradan doldurulan günün saati dosyada ve dizinde birlikte ilerler; yen
   // 3. günden sonra doldurulmuş ama yeniden toplanmamış gün hâlâ sıradadır
   const late = finalDay("2026-02-16", "2026-02-19T23:00:00Z", ({ meta }) => Object.assign(meta, { toppedUpAt: meta.collectedAt, fullyCollectedAt: "2026-02-17T01:00:00Z" }));
   assert.match(run([late], "2026-02-19T23:30:00Z", ["--pending=1"]).stderr, /2026-02-16/);
+});
+
+const danishDay = (date, collectedAt) => finalDay(date, collectedAt, (day) => {
+  day.zones.DK = structuredClone(day.zones.TR);
+  Object.assign(day.zones.DK.generation, { gas: row(null), wind: row(40), other: row(100) });
+  day.meta.attribution.push({ id: "energinet", zones: ["DK"] });
+});
+const danish = { ElectricityProdex5MinRealtime: { OffshoreWindPower: 5, OnshoreWindPower: 15, SolarPower: 0, ProductionGe100MW: 20, ProductionLt100MW: 30 },
+  GenerationProdTypeExchange: { Version: "Initial", FossilHardCoal: 10, FossilGas: 15, Biomass: 20, Biogas: 1, Waste: 2, FossilOil: 0, HydroPower: 0 },
+  ProductionConsumptionSettlement: { HydroPowerMWh: 1 } };
+const mix = ({ days: { ["2026-02-10"]: day } }) => Object.fromEntries(["coal", "gas", "other", "hydro", "wind"].map((id) => [id, [...new Set(day.zones.DK.generation[id])]]));
+
+test("Danimarka'nın kömürü ve gazı Energinet'in saatlik yakıt verisinden tamamlanır, hidroelektriği kesinleşince eklenir", () => {
+  const days = [danishDay("2026-02-10", "2026-02-11T01:00:00Z")];
+  const early = run(days, "2026-02-12T12:00:00Z", ["--topup", "--source=energinet", "2026-02-10"], { denmark: danish });
+  assert.deepEqual(mix(early), { coal: [20], gas: [30], other: [46], hydro: [null], wind: [40] });
+  assert.equal(early.requests.some((line) => line.includes("Settlement")), false);
+  assert.ok(early.days["2026-02-10"].meta.collectedAt > "2026-02-12");
+  const late = run([early.days["2026-02-10"]], "2026-02-25T12:00:00Z", ["--topup", "--source=energinet", "2026-02-10"], { denmark: danish });
+  assert.deepEqual(mix(late), { coal: [20], gas: [30], other: [46], hydro: [2], wind: [40] });
+});
+
+test("Yeniden toplanan günde yakıt saatleri yenilenir; yakıt verisi alınamazsa eldeki ayrım korunur", () => {
+  const days = [danishDay("2026-02-10", "2026-02-11T01:00:00Z")], args = ["--renew", "--source=energinet", "2026-02-10"];
+  const first = run(days, "2026-02-14T12:00:00Z", args, { denmark: danish });
+  assert.deepEqual(mix(first), { coal: [20], gas: [30], other: [46], hydro: [null], wind: [40] });
+  const changed = { ...danish, GenerationProdTypeExchange: { ...danish.GenerationProdTypeExchange, Version: "Preliminary", FossilHardCoal: 12, HydroPower: 3 } };
+  assert.deepEqual(mix(run([first.days["2026-02-10"]], "2026-02-25T12:00:00Z", args, { denmark: changed })), { coal: [24], gas: [30], other: [46], hydro: [6], wind: [40] });
+  const { GenerationProdTypeExchange, ...broken } = danish;
+  const kept = run([first.days["2026-02-10"]], "2026-02-25T12:00:00Z", args, { denmark: broken });
+  assert.deepEqual(mix(kept), mix(first));
+  assert.match(kept.stdout, /not: DK yakıt: alınamadı/);
+});
+
+const irishDay = () => finalDay("2026-02-10", "2026-02-11T01:00:00Z", (day) => {
+  Object.assign(day.zones.IE.generation, { solar: row(null), wind: row(30).fill(null, 92) });
+  day.zones.IE.demand = row(510).fill(null, 92);
+  day.meta.attribution = [{ id: "entsoe", zones: europe }];
+});
+const irish = ({ days: { ["2026-02-10"]: day } }) => [day.zones.IE.generation.solar, day.zones.IE.generation.wind, day.zones.IE.demand].map((r) => [...new Set(r)]);
+
+test("İrlanda'nın güneşi EirGrid'den gelir; ENTSO-E'nin verdiği rüzgâr ve tüketim değişmez, kaynak ifadesi yazılır", () => {
+  const r = run([irishDay()], "2026-02-14T12:00:00Z", ["--renew", "2026-02-10"], { ireland: { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 } });
+  assert.deepEqual(irish(r), [[44], [30], [510]]);
+  const credit = r.days["2026-02-10"].meta.attribution.find(({ id }) => id === "eirgrid");
+  assert.deepEqual([credit.zones, credit.statement], [["IE"], "Supported by EirGrid Group Data"]);
+  assert.deepEqual(r.requests.filter((line) => line.includes("eirgrid")), ["istek eirgrid 2026-02-09 2026-02-10"]);
+});
+
+test("ENTSO-E'nin boş bıraktığı İrlanda rüzgârı ve tüketimi EirGrid'den dolar; EirGrid yanıt vermezse gün yine toplanır", () => {
+  const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
+  const r = run([irishDay()], "2026-02-14T12:00:00Z", ["--topup", "2026-02-10"], { ireland, silent: "IE" });
+  assert.deepEqual(irish(r), [[44], [30, 31], [510, 512]]);
+  const blocked = run([irishDay()], "2026-02-14T12:00:00Z", ["--renew", "2026-02-10"]);
+  assert.deepEqual(irish(blocked), [[null], [30], [510]]);
+  assert.match(blocked.stdout, /not: IE: EirGrid alınamadı \(HTTP 403\)/);
 });

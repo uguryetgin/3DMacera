@@ -29,6 +29,38 @@ export function url(startMs) {
   return `${API}/${DATASET}?start=${minute(startMs)}&end=${minute(end)}&timezone=UTC&sort=Minutes5UTC%20ASC&limit=0`;
 }
 
+// Yakıtlara ayrılmış saatlik üretim ve hidroelektriğin kesinleşen değeri. İkincisi yaklaşık on gün geriden gelir.
+const hourly = (dataset, startMs, columns) => {
+  const minute = (ms) => new Date(ms).toISOString().slice(0, 16);
+  return `${API}/${dataset}?start=${minute(startMs)}&end=${minute(startMs + 24 * 3600000)}&timezone=UTC&columns=${columns.join(",")}&limit=0`;
+};
+const OTHER_FUELS = ["Biomass", "Biogas", "Waste", "FossilOil"];
+const FUELS = ["FossilHardCoal", "FossilGas", ...OTHER_FUELS, "HydroPower"];
+export const fuelUrl = (startMs) => hourly("GenerationProdTypeExchange", startMs, ["TimeUTC", "PriceArea", "Version", ...FUELS]);
+export const settlementUrl = (startMs) => hourly("ProductionConsumptionSettlement", startMs, ["HourUTC", "PriceArea", "HydroPowerMWh"]);
+
+// Günün 24 saati: [yayın aşaması, taş kömürü, doğal gaz, diğer, hidroelektrik, hidroelektriğin aşaması]. Saat, iki bölge aynı
+// aşamada tam yayımlandıysa vardır. İlk yayının hidroelektriği hep sıfırdır, ölçüm sayılmaz.
+export function fuelHours(records, settled, startMs) {
+  const VERSIONS = ["Final", "Preliminary", "Initial"];
+  const round = (value) => Math.round(value * 10) / 10;
+  const find = (list, field, hour, accept) => {
+    const both = AREAS.map((area) => list.find((r) => Date.parse(`${r[field]}Z`) === startMs + hour * 3600000 && r.PriceArea === area && accept(r)));
+    return both.every(Boolean) ? (...keys) => round(both.reduce((total, r) => total + keys.reduce((sum, key) => sum + r[key], 0), 0)) : null;
+  };
+  const rows = Array.from({ length: 24 }, (_, hour) => {
+    for (const version of VERSIONS) {
+      const sum = find(records, "TimeUTC", hour, (r) => r.Version === version && FUELS.every((key) => Number.isFinite(r[key])));
+      if (!sum) continue;
+      const hydro = find(settled, "HourUTC", hour, (r) => Number.isFinite(r.HydroPowerMWh));
+      return [version, sum("FossilHardCoal"), sum("FossilGas"), sum(...OTHER_FUELS),
+        ...(version !== "Initial" ? [sum("HydroPower"), version] : hydro ? [hydro("HydroPowerMWh"), "Settlement"] : [null, null])];
+    }
+    return null;
+  });
+  return rows.some(Boolean) ? rows : null;
+}
+
 const num = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
 // Kayıtları gün dosyasının adımlarına çevirir. Bir beş dakikalık dilim ancak iki bölgenin ikisi de varsa
@@ -76,8 +108,10 @@ export function convert(records, sourceIds, startMs, steps, stepMinutes) {
   const demand = new Array(steps).fill(null);
   const net = new Array(steps).fill(null);
   const partners = Object.fromEntries([...new Set(Object.values(PARTNERS))].map((code) => [code, new Array(steps).fill(null)]));
+  // Süren günün son adımı bütün dilimlerini bekler. Sonrası yayımlanmışken eksik kalan tek dilim artık gelmez; adım kalanların ortalamasıdır.
+  const full = stepMinutes / 5, lastFull = sums.findLastIndex((sum) => sum.count === full);
   sums.forEach((sum, i) => {
-    if (sum.count !== stepMinutes / 5) return;
+    if (sum.count !== full && !(i < lastFull && sum.count === full - 1)) return;
     const values = { wind: mean(sum, "wind"), solar: mean(sum, "solar"), other: mean(sum, "other") };
     // Hidro, gaz, kömür ve nükleer bu veri setinde ayrı verilmez: termik üretim "Diğer"dedir, nükleer yoktur.
     for (const id of sourceIds) generation[id][i] = values[id] ?? null;

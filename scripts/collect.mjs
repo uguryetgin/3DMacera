@@ -38,8 +38,10 @@ import { SOURCES, ZONES } from "../src/config.js";
 import * as entsoe from "./lib/entsoe.mjs";
 import * as smard from "./lib/smard.mjs";
 import * as germany from "./lib/germany.mjs";
+import * as eirgrid from "./lib/eirgrid.mjs";
 import * as epias from "./lib/epias.mjs";
 import * as energinet from "./lib/energinet.mjs";
+import { mergeHours, storedHours } from "./lib/dk-hours.mjs";
 import * as neso from "./lib/neso.mjs";
 
 const TURKEY_OFFSET_MS = 3 * 3600000; // Türkiye yıl boyu UTC+3 kullanır
@@ -60,8 +62,8 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 // Bütün günler Türkiye saatiyle gece yarısı bittiği için aralıklar her gün aynı UTC saatlerine (11-14, 23-02)
 // düşer; bu yüzden fazladan aralık, fazladan çalışma başlatmaz.
 const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
-// ENTSO-E'nin olağan gecikmesi birkaç saattir; Almanya'nın yedek kaynaklarına ancak bundan uzun boşlukta bakılır.
-const GERMANY_LATE_MS = 6 * 3600000;
+// ENTSO-E'nin olağan gecikmesi birkaç saattir; ülkelerin kendi kaynağına ancak bundan uzun boşlukta bakılır.
+const NATIONAL_LATE_MS = 6 * 3600000;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 // Kaynaklar ilk yayımladıkları değeri (yanlış sıfırlar dahil) günler sonra düzeltebiliyor. Kesinleşmiş gün,
@@ -104,6 +106,7 @@ const ATTRIBUTION = {
     license: "CC BY 4.0",
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
   },
+  eirgrid: eirgrid.CREDIT,
   // ENTSO-E vermediğinde Almanya'nın rüzgârı ve güneşi
   tennet: { id: "tennet", name: "TenneT TSO GmbH", url: "https://netztransparenz.tennet.eu/electricity-market/transparency-pages/transparency-germany" },
 };
@@ -222,8 +225,10 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   }));
 
   // Kaynak hiç yanıt vermediyse gerisi sorulmaz.
+  const alsoCredit = {};
+  if (wanted.includes("IE") && !unavailable && await fillIreland(zones, startMs, problems)) alsoCredit.eirgrid = ["IE"];
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
-  const alsoCredit = zones.DE && await fillGermany(zones.DE.generation, startMs, problems) ? { smard: ["DE"], tennet: ["DE"] } : {};
+  if (zones.DE && await fillGermany(zones.DE.generation, startMs, problems)) Object.assign(alsoCredit, { smard: ["DE"], tennet: ["DE"] });
 
   // 2) Tahmin ve ticaret
   const forecasts = () => Object.keys(zones).filter((zone) => !entsoe.TRADE_ONLY.includes(zone)).map((zone) => async () => {
@@ -300,12 +305,31 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   return { zones, problems, incomplete, foreignPrices, alsoCredit };
 }
 
+// İrlanda'nın güneşi hep EirGrid'den gelir; rüzgârın ve tüketimin yalnız ENTSO-E'de geciken adımları dolar. Dönüş: doldurulan adım sayısı.
+async function fillIreland(zones, startMs, problems) {
+  const { body, error } = await fetchJson(eirgrid.url(startMs));
+  if (error) {
+    problems.push(`IE: EirGrid alınamadı (${error})`);
+    return 0;
+  }
+  const fresh = eirgrid.convert(body.Rows ?? [], startMs, STEPS, STEP_MINUTES), nulls = () => new Array(STEPS).fill(null);
+  const late = (values) => values.map((value, i) => (startMs + (i + 1) * STEP_MINUTES * 60000 + NATIONAL_LATE_MS <= Date.now() ? value : null));
+  const zone = zones.IE ?? { generation: Object.fromEntries(sourceIds.map((id) => [id, nulls()])), demand: nulls(), resolutionMinutes: STEP_MINUTES };
+  const counts = { güneş: fillMissing(zone.generation.solar, fresh.solar), rüzgâr: fillMissing(zone.generation.wind, late(fresh.wind)), tüketim: fillMissing(zone.demand, late(fresh.demand)) };
+  const filled = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (filled) {
+    zones.IE = zone;
+    problems.push(`IE: ENTSO-E'de olmayan adımlar EirGrid'den dolduruldu (${Object.entries(counts).map(([name, count]) => `${name} ${count}`).join(", ")})`);
+  }
+  return filled;
+}
+
 // Almanya'nın ENTSO-E'de boş kalan rüzgâr ve güneş adımlarını dört işletmecinin toplamıyla doldurur; dolu adıma dokunmaz.
 // Dönüş: doldurulan adım sayısı.
 async function fillGermany(generation, startMs, problems) {
   let filled = 0;
   for (const [id, name] of [["wind", "rüzgâr"], ["solar", "güneş"]]) {
-    const late = (value, i) => value == null && startMs + (i + 1) * STEP_MINUTES * 60000 + GERMANY_LATE_MS <= Date.now();
+    const late = (value, i) => value == null && startMs + (i + 1) * STEP_MINUTES * 60000 + NATIONAL_LATE_MS <= Date.now();
     if (!generation[id].some(late)) continue;
     try {
       const smardSeries = [];
@@ -442,7 +466,9 @@ async function fetchJson(url) {
 
 const filledSteps = (values) => (values || []).filter((v) => v != null).length;
 
-// Danimarka: Energinet, Energi Data Service. Tek istek.
+// Danimarka: Energinet, Energi Data Service. Süren günde tek istek. Biten günde termik üretimin saatlik yakıt ayrımı da alınır;
+// hidroelektriğin kesin kaydı yaklaşık on gün sonra çıktığı için o zaman istenir.
+const DK_HYDRO_MS = 9 * DAY_MS;
 async function collectEnerginet(date, startMs) {
   const result = await fetchJson(energinet.url(startMs));
   if (result.error) return { zones: {}, problems: [`DK: alınamadı (${result.error})`] };
@@ -452,7 +478,13 @@ async function collectEnerginet(date, startMs) {
   const summary = `DK üretim ${generationSteps(zone.generation)}/${STEPS} adım, talep ${filledSteps(zone.demand)}/${STEPS}, ticaret gerçekleşen`;
   console.log(`  ${summary}`);
   annotate("notice", summary);
-  return { zones: { DK: zone }, problems };
+  const age = Date.now() - (startMs + DAY_MS);
+  if (age < 0) return { zones: { DK: zone }, problems };
+  const fuels = await fetchJson(energinet.fuelUrl(startMs));
+  if (fuels.error) return { zones: { DK: zone }, problems: [...problems, `DK yakıt: alınamadı (${fuels.error})`] };
+  const settled = age >= DK_HYDRO_MS ? await fetchJson(energinet.settlementUrl(startMs)) : null;
+  if (settled?.error) problems.push(`DK hidroelektrik: alınamadı (${settled.error})`);
+  return { zones: { DK: zone }, problems, fuelHours: energinet.fuelHours(fuels.body.records || [], settled?.body?.records || [], startMs) };
 }
 
 // Büyük Britanya: NESO. Üretim ve talep için iki istek. Talep veri seti günde bir kez (sabah) yenilenir ve o
@@ -506,6 +538,11 @@ function gapsOf(dayData, sources = ALL_SOURCES) {
     const data = dayData.zones?.[zone];
     const complete = data && filledSteps(data.demand) === STEPS && generationSteps(data.generation) === STEPS && Object.values(data.generation).every(s => !s.some(Number.isFinite) || filledSteps(s) === STEPS);
     if (!complete) (out[ownerOf(zone)] ??= []).push(zone);
+  }
+  // Danimarka'nın termik üretimi, yakıt saatleri gelene kadar bütünüyle "Diğer"de durur.
+  if (sources.includes("energinet") && dayData.meta && dayData.zones?.DK && !out.energinet) {
+    const hours = storedHours(dayData.meta), settled = Date.now() >= startOf(dayData.meta.date) + DAY_MS + DK_HYDRO_MS;
+    if (!hours || hours.some((hour) => !hour || (settled && hour[4] == null))) out.energinet = ["DK"];
   }
   return out;
 }
@@ -590,6 +627,12 @@ async function topUpDay(date, gaps) {
       report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
       filled += gained;
     }
+    const hours = mergeHours(storedHours(day.meta), result.fuelHours);
+    if (hours.gained > 0) {
+      day.meta.dkHours = hours.rows;
+      report.push(`DK yakıt +${hours.gained} saat`);
+      filled += hours.gained;
+    }
   }
   if (filled === 0) {
     console.log(`${date}: kaynaklarda henüz yeni veri yok, dosya değiştirilmedi`);
@@ -629,6 +672,7 @@ async function collectDay(date, options) {
   const fromFormer = (zone) => [...attribution].some(([id, entry]) => !ATTRIBUTION[id] && entry.zones?.includes(zone));
   const problems = [];
   const foreignPrices = {};
+  let dkHours = previous?.meta.dkHours;
   let updated = 0;
   let europeReady = false;
   for (const source of options.sources) {
@@ -690,6 +734,7 @@ async function collectDay(date, options) {
       const n = covered.filter((zone) => generationSteps(result.zones[zone].generation) > 0).length;
       europeReady = !result.incomplete && n >= Math.ceil((Object.keys(ZONES).length - NOT_COVERED.size) / 2);
     }
+    if (result.fuelHours) dkHours = mergeHours(dkHours ?? storedHours({ date }), result.fuelHours, true).rows;
     Object.assign(foreignPrices, result.foreignPrices || {});
     if (sourceOptions.extras) withExtras.add(source);
     const credited = [...new Set([...(attribution.get(source)?.zones || []), ...covered])].sort();
@@ -760,6 +805,7 @@ async function collectDay(date, options) {
       final,
       version: DATA_VERSION,
       attribution: [...attribution.values()],
+      ...(dkHours && { dkHours }),
     },
     sources: sourceIds,
     zones: Object.fromEntries(Object.entries(zones).sort(([a], [b]) => a.localeCompare(b))),
@@ -826,7 +872,7 @@ function patchDays(count) {
     // Geç gelen veri: gün bittikten sonraki belirli saat aralıklarında, eksik adımı olan ülkeler tamamlanır.
     const hours = (Date.now() - (startOf(date) + DAY_MS)) / 3600000;
     if (!TOP_UP_WINDOWS_H.some(([from, to]) => hours >= from && hours < to)) continue;
-    const gaps = allGapsOf(date, { zones }, requestedSources);
+    const gaps = allGapsOf(date, { meta, zones }, requestedSources);
     if (Object.keys(gaps).length > 0) out.push({ date, topUp: gaps });
   }
   return out;

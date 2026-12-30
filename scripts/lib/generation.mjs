@@ -1,10 +1,16 @@
 import { splitDanishGeneration, restoreDanishGeneration } from "./dk-hours.mjs";
+import { CREDIT } from "./eirgrid.mjs";
 // Karışımda bulunmayan bir kalem ölçülen sıfır değildir.
 // Kurulu güç kararı yalnız incelenen döneme uygulanır.
 const noCapacity = {
-  nuclear: "AT DE DK EE GR HR IE IT LT LV NO PL PT TR".split(" "),
-  coal: ["CH", "LT", "LV", "PT"],
+  nuclear: "AL AT BA CY DE DK EE GE GR HR IE IT LT LU LV MD ME MK NO PL PT RS TR XK".split(" "),
+  coal: ["AL", "CH", "CY", "LT", "LU", "LV", "PT"],
+  gas: ["BA", "ME"],
+  hydro: ["CY"],
 };
+const REVIEWED = ["2026-11-24", "2027-12-31"];
+// Akkuyu devreye alınıyor: Türkiye'nin nükleer sıfırı yalnız bu güne kadar yazılır.
+const REVIEWED_UNTIL = { "TR.nuclear": "2026-12-23" };
 // Tarih ve indis listesi yalnız hatalı eski dönüştürücünün çıktısı içindir.
 import corrections from "./generation-review.json" with { type: "json" };
 
@@ -76,17 +82,14 @@ export function reconcile(day, legacy = false) {
         if (solar[i] == null && Number.isFinite(review.solar[i])) solar[i] = review.solar[i];
       }
       meta.attribution ??= [];
-      if (!meta.attribution.some(x => x.id === "eirgrid")) meta.attribution.push({
-        id: "eirgrid", name: "EirGrid ROI", url: "https://www.smartgriddashboard.com/roi/solar/",
-        license: "Open Data Licence", licenseUrl: "https://www.smartgriddashboard.com/open-data-license/",
-        zones: ["IE"], statement: "Supported by EirGrid Group Data",
-      });
+      if (!meta.attribution.some(x => x.id === "eirgrid")) meta.attribution.push({ ...CREDIT, zones: ["IE"] });
     }
   }
   meta.generationPolicy = 3;
   const marked = { ...meta.capacityZeros };
-  if (meta.date >= "2026-11-24" && meta.date <= "2026-12-23") {
+  if (meta.date >= REVIEWED[0] && meta.date <= REVIEWED[1]) {
     for (const [fuel, countries] of Object.entries(noCapacity)) for (const c of countries) {
+      if (meta.date > REVIEWED_UNTIL[c + "." + fuel]) continue;
       if (previous && !(c === "PT" && fuel === "coal" || c === "TR" && fuel === "nuclear")) continue;
       const gen = zones[c]?.generation;
       const row = gen?.[fuel];

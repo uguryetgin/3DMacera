@@ -6,7 +6,7 @@ yatay renk bantlarıyla boyanır.
 
 > **Durum:** Site kendiliğinden güncellenir. Avrupa verisi ENTSO-E'den, Türkiye verisi EPİAŞ'tan,
 > Danimarka verisi Energinet'ten, Büyük Britanya verisi NESO'dan gelir. Almanya'nın rüzgârı ve güneşi ENTSO-E'de
-> yoksa dört iletim işletmecisinin değerleri toplanır.
+> yoksa dört iletim işletmecisinin değerleri toplanır. İrlanda'nın güneşi EirGrid'den gelir.
 
 ## Neler var
 
@@ -142,7 +142,7 @@ gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca 
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
 | `public/geo/` | Ülke sınırları ve uydu zemini |
 | `public/data/` | Günlük veri dosyaları |
-| `scripts/collect.mjs` | Gerçek veri toplayıcı (ENTSO-E, SMARD, EPİAŞ, Energinet, NESO) |
+| `scripts/collect.mjs` | Gerçek veri toplayıcı (ENTSO-E, SMARD, EPİAŞ, Energinet, NESO, EirGrid) |
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
@@ -176,8 +176,8 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 
 - **Danimarka** ([Energinet, Energi Data Service](https://www.energidataservice.dk), CC BY 4.0): beş dakikalık
   gerçek zamanlı üretim ve sınır akışı (`ElectricityProdex5MinRealtime`), DK1 ve DK2 bölgelerinin toplamı,
-  15 dakikalık adımlara ortalanır. Termik santraller kaynakta yakıt türüne ayrılmadığı için "Diğer"
-  sınıfındadır. Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
+  15 dakikalık adımlara ortalanır. Termik santraller bu kayıtta yakıt türüne ayrılmaz; gün
+  bitince saatlik yakıt kaydıyla (`GenerationProdTypeExchange`) kömür, gaz ve "Diğer" olarak ayrılır (bkz. GENERATION.md). Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
   Büyük Britanya, Norveç, İsveç). Fiyat SMARD'dan gelir (DK1, DK2).
 - **Büyük Britanya** ([NESO veri portalı](https://www.neso.energy/data-portal), NESO Open Data Licence):
   yarım saatlik üretim karışımı ("Historic generation mix", UTC); ithalat üretim sayılmaz, pompaj depolama
@@ -224,7 +224,7 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
   2026). Nedeni doğrulanamadı; değerler olduğu gibi yazılır, sayfa altında not vardır.
 - Litvanya güneşi ve Letonya rüzgârı gün öncesi tahminin belirgin altındadır (yüzde 23 ve 68), ama iletim
   işletmecilerinin yayımladığı gerçekleşen değerlerle örtüşür; fark tahmindedir.
-- İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için alınmaz, boş bırakılır.
+- İrlanda'nın güneşi ENTSO-E'de hep sıfır yayımlandığı için oradan alınmaz; EirGrid'den gelir.
 - Pompaj ve batarya net bildirilir: yalnız tüketim yazılan adımda üretim sıfırdır; iki yön de yazılmamışsa çalışmıyor
   sayılır ve toplam kalan türlerden kurulur.
 - Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
@@ -258,7 +258,10 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
 - Danimarka: [Energinet](https://www.energidataservice.dk) ("Kaynak: Energinet (www.energidataservice.dk)"),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([kullanım koşulları](https://www.energidataservice.dk/terms-and-conditions));
   fiyat veri setleri bu lisansın dışındadır ve kullanılmaz. **Değişiklik:** iki bölge toplanmış, 15 dakikaya
-  ortalanmış, termik üretim "Diğer" sınıfına konmuş, talep üretim ve net ithalattan hesaplanmıştır.
+  ortalanmış, termik üretim gün bitene kadar "Diğer" sınıfına konmuş, talep üretim ve net ithalattan hesaplanmıştır.
+- İrlanda'nın güneşi ve ENTSO-E'de boş kalan rüzgâr ile tüketim adımları: [EirGrid](https://www.smartgriddashboard.com/roi/),
+  [Open Data Licence](https://www.smartgriddashboard.com/roi/open-data-license/) ("Supported by EirGrid Group Data").
+  **Değişiklik:** değerler tam sayıya yuvarlanmış, gün doğumu ve batımındaki küçük eksi güneş ölçümleri sıfır sayılmıştır.
 - Büyük Britanya: NESO, [NESO Open Data Licence](https://www.neso.energy/data-portal/neso-open-licence)
   ("Supported by National Energy SO Open Data"). **Değişiklik:** üretim kalemleri yedi sınıfa toplanmış,
   talep ulusal talep ile gömülü rüzgâr ve güneşin toplamı olarak hesaplanmıştır.
