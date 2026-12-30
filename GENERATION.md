@@ -23,5 +23,7 @@ diliminde aynı gösterilir. İlk yayındaki hidroelektrik sıfırları, yaklaş
 İlk ve ön yayınlar değişebilir. Günün tamamlanmış olması yakıt kırılımının kesinleştiği anlamına gelmez.
 
 `meta.dkSaat` uygulanan saatleri, `meta.dkOnce` ise önceki termik toplamı saklar. Böylece kömür ve gaz yeniden
-toplama girmez. Talep, rüzgâr, güneş ve sınır akışları ilk kaynaktaki çözünürlükte kalır. Saatlik yakıt tahminleri
+toplama girmez. İlk yayında (Initial) Diğer, tablodan değil, beş dakikalık termik toplamdan kömür ve gaz çıkarılarak bulunur:
+9–20 Aralık 2026'da ilk yayının yakıt toplamı uzlaştırma kaydından günlük %3–31 yüksek, beş dakikalık termik toplam ise %1–9
+düşüktü. Ön yayının (Preliminary) toplamı kayıtla binde üç içinde tuttuğu için o aşamada tablonun Diğer'i kullanılır. Talep, rüzgâr, güneş ve sınır akışları ilk kaynaktaki çözünürlükte kalır. Saatlik yakıt tahminleri
 ile beş dakikalık ölçümler farklı yayınlardan geldiği için üretim toplamı ve net ithalatın toplamı talepten farklı olabilir.

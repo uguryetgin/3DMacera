@@ -117,7 +117,18 @@ test("Dosyadaki yakıt saatleri uygulanır; tek çeyreği eksik saat de ayrılı
  const original=structuredClone(day), gen=day.zones.DK.generation;
  splitDanishGeneration(day);
  assert.deepEqual(gen.coal.slice(3,9),[null,80,80,80,80,null]);
- assert.deepEqual(gen.other.slice(3,9),[1350,350,350,350,350,1350]);
+ assert.deepEqual(gen.other.slice(3,9),[1350,1200,1200,1200,null,1350]);
+ restoreDanishGeneration(day);
+ assert.deepEqual(day,original);
+});
+test("İlk yayında Diğer, ölçülen termik toplamdan kömür ve gaz çıkarılarak bulunur; sonraki aşamada tablonun değeridir",()=>{
+ const day=denmark();
+ day.meta.date="2026-12-25";
+ day.zones.DK.generation.other.splice(0,8,1000,1010,1020,100,1000,1010,1020,100);
+ day.meta.dkHours=[["Initial",80,70,1500,null,null],["Preliminary",80,70,900,1,"Preliminary"],...Array(22).fill(null)];
+ const original=structuredClone(day), gen=day.zones.DK.generation;
+ splitDanishGeneration(day);
+ assert.deepEqual(gen.other.slice(0,8),[850,860,870,0,900,900,900,900]);
  restoreDanishGeneration(day);
  assert.deepEqual(day,original);
 });

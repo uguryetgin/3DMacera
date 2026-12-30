@@ -4,6 +4,13 @@ import hours from "./dk-hours.json" with { type: "json" };
 const fuels = ["coal", "gas", "other", "hydro"];
 const group = h => [4*h, 4*h+1, 4*h+2, 4*h+3];
 
+// Saatin i. çeyreğinde yakıtın değeri; saved, ayrılmadan önceki termik ölçümdür. İlk yayının yakıt toplamı kesinleşmiş kayıttan
+// %3–31 yüksektir (9–20 Aralık 2026), ölçülen termik toplam ise %1–9 düşük; Diğer bu yüzden ölçümden kalandır. Ön yayın kayıtla tutar.
+function valueOf(row, j, saved) {
+  if (fuels[j] !== "other" || row[0] !== "Initial") return row[j+1];
+  return saved == null ? null : Math.max(0, Math.round(saved - row[1] - row[2]));
+}
+
 // Dosyada saat yoksa 25 Aralık'ta alınan 4–23 Aralık kesiti geçerlidir.
 export const storedHours = meta => meta?.dkHours ?? hours[meta?.date];
 
@@ -39,7 +46,7 @@ export function splitDanishGeneration({meta,zones}) {
     (meta.dkOnce ??= {})[h] = steps.map(i => gen.other[i]);
     (meta.dkSaat ??= {})[h] = row;
     fuels.forEach((fuel,j) => {
-      if (row[j+1] != null) gen[fuel].fill(row[j+1], 4*h, 4*h+4);
+      if (row[j+1] != null) steps.forEach((i,n) => { gen[fuel][i] = valueOf(row, j, meta.dkOnce[h][n]); });
     });
   });
 }
@@ -51,7 +58,7 @@ export function restoreDanishGeneration(day) {
     const saved = day.meta.dkOnce?.[h];
     const steps = group(Number(h));
     if (!saved || saved.length !== 4 || !saved.every(v => v == null || Number.isFinite(v))
-        || fuels.some((k,j) => row[j+1] != null && steps.some(i => gen?.[k]?.[i] !== row[j+1]))) {
+        || fuels.some((k,j) => row[j+1] != null && steps.some((i,n) => gen?.[k]?.[i] !== valueOf(row, j, saved[n])))) {
       throw new Error("Danimarka saatlik kaydı değişmiş, yeniden toplama durdu.");
     }
     for (const [j,k] of fuels.entries()) {

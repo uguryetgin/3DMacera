@@ -380,17 +380,17 @@ const mix = ({ days: { ["2026-02-10"]: day } }) => Object.fromEntries(["coal", "
 test("Danimarka'nın kömürü ve gazı Energinet'in saatlik yakıt verisinden tamamlanır, hidroelektriği kesinleşince eklenir", () => {
   const days = [danishDay("2026-02-10", "2026-02-11T01:00:00Z")];
   const early = run(days, "2026-02-12T12:00:00Z", ["--topup", "--source=energinet", "2026-02-10"], { denmark: danish });
-  assert.deepEqual(mix(early), { coal: [20], gas: [30], other: [46], hydro: [null], wind: [40] });
+  assert.deepEqual(mix(early), { coal: [20], gas: [30], other: [50], hydro: [null], wind: [40] });
   assert.equal(early.requests.some((line) => line.includes("Settlement")), false);
   assert.ok(early.days["2026-02-10"].meta.collectedAt > "2026-02-12");
   const late = run([early.days["2026-02-10"]], "2026-02-25T12:00:00Z", ["--topup", "--source=energinet", "2026-02-10"], { denmark: danish });
-  assert.deepEqual(mix(late), { coal: [20], gas: [30], other: [46], hydro: [2], wind: [40] });
+  assert.deepEqual(mix(late), { coal: [20], gas: [30], other: [50], hydro: [2], wind: [40] });
 });
 
 test("Yeniden toplanan günde yakıt saatleri yenilenir; yakıt verisi alınamazsa eldeki ayrım korunur", () => {
   const days = [danishDay("2026-02-10", "2026-02-11T01:00:00Z")], args = ["--renew", "--source=energinet", "2026-02-10"];
   const first = run(days, "2026-02-14T12:00:00Z", args, { denmark: danish });
-  assert.deepEqual(mix(first), { coal: [20], gas: [30], other: [46], hydro: [null], wind: [40] });
+  assert.deepEqual(mix(first), { coal: [20], gas: [30], other: [50], hydro: [null], wind: [40] });
   const changed = { ...danish, GenerationProdTypeExchange: { ...danish.GenerationProdTypeExchange, Version: "Preliminary", FossilHardCoal: 12, HydroPower: 3 } };
   assert.deepEqual(mix(run([first.days["2026-02-10"]], "2026-02-25T12:00:00Z", args, { denmark: changed })), { coal: [24], gas: [30], other: [46], hydro: [6], wind: [40] });
   const { GenerationProdTypeExchange, ...broken } = danish;

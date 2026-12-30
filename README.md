@@ -177,7 +177,7 @@ npm run collect -- 2026-12-13 --source=epias   # yalnızca Türkiye; dosyadaki A
 - **Danimarka** ([Energinet, Energi Data Service](https://www.energidataservice.dk), CC BY 4.0): beş dakikalık
   gerçek zamanlı üretim ve sınır akışı (`ElectricityProdex5MinRealtime`), DK1 ve DK2 bölgelerinin toplamı,
   15 dakikalık adımlara ortalanır. Termik santraller bu kayıtta yakıt türüne ayrılmaz; gün
-  bitince saatlik yakıt kaydıyla (`GenerationProdTypeExchange`) kömür, gaz ve "Diğer" olarak ayrılır (bkz. GENERATION.md). Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
+  bitince saatlik yakıt kaydıyla (`GenerationProdTypeExchange`) kömür, gaz ve kalanı "Diğer" olarak ayrılır (bkz. GENERATION.md). Talep = üretim + net ithalat. Sınır akışı **gerçekleşen** akıştır (Almanya, Hollanda,
   Büyük Britanya, Norveç, İsveç). Fiyat SMARD'dan gelir (DK1, DK2).
 - **Büyük Britanya** ([NESO veri portalı](https://www.neso.energy/data-portal), NESO Open Data Licence):
   yarım saatlik üretim karışımı ("Historic generation mix", UTC); ithalat üretim sayılmaz, pompaj depolama
