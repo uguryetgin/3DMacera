@@ -24,7 +24,7 @@ function finalDay(date, collectedAt, change = () => {}) {
   const day = {
     meta: { sample: false, date, timezone: "Europe/Istanbul", start: new Date(endOf(date) - 86400000).toISOString(),
       stepMinutes: 15, collectedAt, partial: false, final: true, version: 3, generationPolicy: 3,
-      attribution: [{ id: "energy-charts", zones: europe }] },
+      attribution: [{ id: "former", zones: europe }] },
     sources: SOURCES.map(({ id }) => id),
     zones: Object.fromEntries([...europe, "TR"].sort().map((c) => [c, zone()])),
   };

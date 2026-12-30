@@ -512,7 +512,7 @@ async function topUpDay(date, gaps) {
       if (target.resolutionMinutes == null && fresh.resolutionMinutes != null) target.resolutionMinutes = fresh.resolutionMinutes;
       // Kaynak atfı: veri eklenen ülke, kaynağının atıf kaydında yer alır (ör. NESO'nun istediği kaynak ifadesi).
       day.meta.attribution ??= [];
-      const credit = day.meta.attribution.find((entry) => (entry.id || "energy-charts") === source);
+      const credit = day.meta.attribution.find((entry) => entry.id === source);
       if (!credit) day.meta.attribution.push({ ...ATTRIBUTION[source], zones: [zone] });
       else if (Array.isArray(credit.zones) && !credit.zones.includes(zone)) credit.zones.push(zone);
       report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
@@ -548,8 +548,10 @@ async function collectDay(date, options) {
   const withExtras = new Set();
   const zones = { ...(previous?.zones || {}) };
   const attribution = new Map(
-    (previous?.meta.attribution || []).map((entry) => [entry.id || "energy-charts", { ...entry, id: entry.id || "energy-charts" }]),
+    (previous?.meta.attribution || []).map((entry) => [entry.id, { ...entry }]),
   );
+  // Ülkenin dosyadaki değerleri, artık kullanılmayan bir kaynaktan mı geldi?
+  const fromFormer = (zone) => [...attribution].some(([id, entry]) => !ATTRIBUTION[id] && entry.zones?.includes(zone));
   const problems = [];
   const foreignPrices = {};
   let updated = 0;
@@ -566,7 +568,7 @@ async function collectDay(date, options) {
     problems.push(...result.problems);
     // Önceki kaynaktan toplanmış günde, ENTSO-E'nin eksik kapsamla yayımladığı ülkeler yeniden toplamada değiştirilmez.
     const kept = options.span && source === "entsoe"
-      ? entsoe.PARTIAL.filter((zone) => zones[zone] && attribution.get("energy-charts")?.zones?.includes(zone) && !attribution.get(source)?.zones?.includes(zone)) : [];
+      ? entsoe.PARTIAL.filter((zone) => zones[zone] && fromFormer(zone) && !attribution.get(source)?.zones?.includes(zone)) : [];
     const covered = Object.keys(result.zones).filter((zone) => !kept.includes(zone));
     // Kaynak hiç veri döndürmediyse dosyadaki eski verisi silinmez.
     if (covered.length === 0) {
@@ -577,7 +579,7 @@ async function collectDay(date, options) {
     for (const zone of covered) {
       const fresh = result.zones[zone], before = zones[zone];
       if (before) {
-        if (source === "entsoe" && !attribution.get("energy-charts")?.zones?.includes(zone)) entsoe.withhold(zone, before);
+        if (source === "entsoe" && !fromFormer(zone)) entsoe.withhold(zone, before);
         fillMissing(fresh.demand, before.demand);
         if (fresh.generation) fillGeneration(fresh.generation, before.generation);
         for (const key of ["price", "trade", "forecast", "forecastType"]) {
