@@ -5,7 +5,8 @@ tamamen durağan (sunucusuz) bir web sayfası. Her ülke, üretim kaynaklarını
 yatay renk bantlarıyla boyanır.
 
 > **Durum:** Site kendiliğinden güncellenir. Avrupa verisi ENTSO-E'den, Türkiye verisi EPİAŞ'tan,
-> Danimarka verisi Energinet'ten, Büyük Britanya verisi NESO'dan gelir.
+> Danimarka verisi Energinet'ten, Büyük Britanya verisi NESO'dan gelir. Almanya'nın rüzgârı ve güneşi ENTSO-E'de
+> yoksa dört iletim işletmecisinin değerleri toplanır.
 
 ## Neler var
 
@@ -106,7 +107,7 @@ olmayan ülkeler yalnızca kendi kaynaklarından yeniden istenir. Yeni adım
 geldiyse ve kaynak o ülkenin dosyada değeri olan her adımını da veriyorsa, ülkenin talebi ve üretimi kaynağın
 güncel hâliyle değiştirilir; kaynaklar ilk yayımladıkları değeri sonradan düzeltebiliyor (14 Aralık'ta İsviçre'nin
 talebi ilk yayımda iki kat yüksekti). Kaynak daha azını veriyorsa (ya da bir üretim serisi geçici olarak eksik
-görünüyorsa) yalnızca boş adımlar doldurulur. Dosyadaki veri hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`). Yeni adım
+görünüyorsa) yalnızca boş adımlar doldurulur. Dosyadaki veri hiçbir durumda kaybolmaz; tahmin, ticaret ve fiyat korunur, gün kesin kalır (`meta.toppedUpAt`; ilk toplanma anı `meta.fullyCollectedAt` olur). Yeni adım
 gelmezse dosya yazılmaz. Bu aralıklar dışında denenmez; böylece kaynakta hiç gelmeyen boşluklar (ör. İrlanda)
 için her saat boşuna çalışılmaz. Elle de yapılabilir (`--source=` ile yalnızca belirli kaynaklar):
 
@@ -201,7 +202,8 @@ bölgeli ülkelerde fiyat yalnızca açık lisanslı bölgelerin ortalamasıdır
 ## Veri dosyası biçimi
 
 `public/data/days/` altındaki her dosya Türkiye saatiyle bir günü kapsar; `public/data/index.json`
-hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (`collected`) listeler. `meta.partial` günün sürdüğünü, `meta.final` verinin kesinleştiğini belirtir:
+hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değiştiği anı (`collected`; dosyadaki
+`meta.collectedAt` ile aynıdır, sonradan tamamlanınca ikisi birlikte ilerler) listeler. `meta.partial` günün sürdüğünü, `meta.final` verinin kesinleştiğini belirtir:
 
 - `meta.start`: günün başladığı an (UTC), `meta.stepMinutes`: adım uzunluğu, `meta.timezone`: gösterim saat dilimi.
 - `zones.<ülke>.generation.<kaynak>`: adım başına MW değerleri; her değer, döneminin **başlangıcını** gösterir.
@@ -247,6 +249,12 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün son toplanma anını (
 - 29 Aralık 2026'dan önce toplanan günlerde bu veriler [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) kaynaklıdır; her gün dosyası kendi kaynağını `meta.attribution`
   altında yazar.
+- Almanya'nın rüzgârı ve güneşi, bir iletim işletmecisi değer göndermediğinde ENTSO-E'de ve SMARD'da ülke olarak
+  yayımlanmaz (27 Aralık 2026 akşamından beri TenneT). Boş kalan adımlar 50Hertz, Amprion ve TransnetBW için
+  [Bundesnetzagentur | SMARD.de](https://www.smard.de) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), TenneT için
+  [TenneT TSO GmbH saydamlık sayfası](https://netztransparenz.tennet.eu/electricity-market/transparency-pages/transparency-germany)
+  ([kullanım koşulu](https://netztransparenz.tennet.eu/disclaimer)) verisiyle doldurulur. **Değişiklik:** dört bölge toplanmıştır; biri
+  boşsa adım boş kalır. Amprion'un güneşi SMARD'a bir gün geç gelir.
 - Danimarka: [Energinet](https://www.energidataservice.dk) ("Kaynak: Energinet (www.energidataservice.dk)"),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([kullanım koşulları](https://www.energidataservice.dk/terms-and-conditions));
   fiyat veri setleri bu lisansın dışındadır ve kullanılmaz. **Değişiklik:** iki bölge toplanmış, 15 dakikaya

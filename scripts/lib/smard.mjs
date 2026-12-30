@@ -17,8 +17,11 @@ export const BIDDING_ZONES = {
   RO: ["RO"], SE: ["SE1", "SE2", "SE3", "SE4"], SI: ["SI"], SK: ["SK"],
 };
 
-export const indexUrl = (bzn) => `${API}/${FILTERS[bzn]}/DE/index_quarterhour.json`;
-export const weekUrl = (bzn, week) => `${API}/${FILTERS[bzn]}/DE/${FILTERS[bzn]}_DE_quarterhour_${week}.json`;
+// Bir süzgecin bir bölgedeki haftalık dosyaları (bölge: ülke ya da iletim işletmecisi)
+export const areaIndexUrl = (filter, area) => `${API}/${filter}/${area}/index_quarterhour.json`;
+export const areaWeekUrl = (filter, area, week) => `${API}/${filter}/${area}/${filter}_${area}_quarterhour_${week}.json`;
+export const indexUrl = (bzn) => areaIndexUrl(FILTERS[bzn], "DE");
+export const weekUrl = (bzn, week) => areaWeekUrl(FILTERS[bzn], "DE", week);
 export const weeksFor = (weeks, startMs, endMs) => weeks.filter((week, i) => week < endMs && (weeks[i + 1] ?? Infinity) > startMs);
 
 // series: [[an (ms), EUR/MWh ya da null]]. Dönüş: ızgara ya da hiç değer yoksa null.

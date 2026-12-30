@@ -1,6 +1,7 @@
 // Günlük veriyi dört kaynaktan toplar ve tek bir gün dosyasında birleştirir:
 //  - entsoe: Avrupa ülkeleri (ENTSO-E Şeffaflık Platformu). ENTSOE_TOKEN ortam değişkenini ister. Gün öncesi
 //    fiyatlar bu kaynakla birlikte, doğrudan SMARD'dan alınır (CC BY 4.0; Danimarka'nın fiyatı da oradan).
+//    Almanya'nın rüzgârı ve güneşi ENTSO-E'de yoksa dört iletim işletmecisinden toplanır (lib/germany.mjs).
 //  - epias: Türkiye (EPİAŞ Şeffaflık Platformu). EPIAS_USERNAME ve EPIAS_PASSWORD ortam değişkenlerini
 //    ister; bunlar tanımlı değilse bu kaynak atlanır.
 //  - energinet: Danimarka üretimi, talebi ve sınır akışı (Energi Data Service; CC BY 4.0).
@@ -36,6 +37,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlink
 import { SOURCES, ZONES } from "../src/config.js";
 import * as entsoe from "./lib/entsoe.mjs";
 import * as smard from "./lib/smard.mjs";
+import * as germany from "./lib/germany.mjs";
 import * as epias from "./lib/epias.mjs";
 import * as energinet from "./lib/energinet.mjs";
 import * as neso from "./lib/neso.mjs";
@@ -58,6 +60,8 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 // Bütün günler Türkiye saatiyle gece yarısı bittiği için aralıklar her gün aynı UTC saatlerine (11-14, 23-02)
 // düşer; bu yüzden fazladan aralık, fazladan çalışma başlatmaz.
 const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
+// ENTSO-E'nin olağan gecikmesi birkaç saattir; Almanya'nın yedek kaynaklarına ancak bundan uzun boşlukta bakılır.
+const GERMANY_LATE_MS = 6 * 3600000;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 // Kaynaklar ilk yayımladıkları değeri (yanlış sıfırlar dahil) günler sonra düzeltebiliyor. Kesinleşmiş gün,
@@ -100,6 +104,8 @@ const ATTRIBUTION = {
     license: "CC BY 4.0",
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
   },
+  // ENTSO-E vermediğinde Almanya'nın rüzgârı ve güneşi
+  tennet: { id: "tennet", name: "TenneT TSO GmbH", url: "https://netztransparenz.tennet.eu/electricity-market/transparency-pages/transparency-germany" },
 };
 
 const root = new URL("../", import.meta.url);
@@ -217,6 +223,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
 
   // Kaynak hiç yanıt vermediyse gerisi sorulmaz.
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
+  const alsoCredit = zones.DE && await fillGermany(zones.DE.generation, startMs, problems) ? { smard: ["DE"], tennet: ["DE"] } : {};
 
   // 2) Tahmin ve ticaret
   const forecasts = () => Object.keys(zones).filter((zone) => !entsoe.TRADE_ONLY.includes(zone)).map((zone) => async () => {
@@ -289,7 +296,65 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
     if (span) await trades();
     if (priceRetry?.size) await prices(priceRetry);
   }
-  return { zones, problems, incomplete, foreignPrices, alsoCredit: priced.length ? { smard: priced } : {} };
+  if (priced.length) alsoCredit.smard = [...new Set([...(alsoCredit.smard ?? []), ...priced])];
+  return { zones, problems, incomplete, foreignPrices, alsoCredit };
+}
+
+// Almanya'nın ENTSO-E'de boş kalan rüzgâr ve güneş adımlarını dört işletmecinin toplamıyla doldurur; dolu adıma dokunmaz.
+// Dönüş: doldurulan adım sayısı.
+async function fillGermany(generation, startMs, problems) {
+  let filled = 0;
+  for (const [id, name] of [["wind", "rüzgâr"], ["solar", "güneş"]]) {
+    const late = (value, i) => value == null && startMs + (i + 1) * STEP_MINUTES * 60000 + GERMANY_LATE_MS <= Date.now();
+    if (!generation[id].some(late)) continue;
+    try {
+      const smardSeries = [];
+      for (const [filter, area] of germany.OTHERS[id]) {
+        const read = async (url) => {
+          const { body, error } = await fetchJson(url);
+          if (error) throw new Error(`SMARD ${area} alınamadı (${error})`);
+          return body;
+        };
+        const index = await read(smard.areaIndexUrl(filter, area)), series = [];
+        for (const week of smard.weeksFor(index.timestamps ?? [], startMs, startMs + DAY_MS)) series.push(...(await read(smard.areaWeekUrl(filter, area, week))).series);
+        smardSeries.push(series);
+      }
+      const page = await fetchPage(germany.pageUrl(id)), tennet = [];
+      for (const date of germany.dates(startMs)) {
+        const { url, body } = germany.dayRequest(page, date);
+        tennet.push(...germany.rows(await fetchPage(url, { method: "POST", body }), id));
+      }
+      const total = germany.combine(smardSeries, tennet, startMs, STEPS, STEP_MINUTES);
+      // Aynı anı ENTSO-E de verdiyse iki toplam tutmalı; tutmuyorsa bir işletmecinin kapsamı değişmiştir.
+      const both = total.flatMap((value, i) => (value != null && generation[id][i] != null ? [[value, generation[id][i]]] : []));
+      const gap = both.reduce((sum, [a, b]) => sum + Math.abs(a - b), 0), size = both.reduce((sum, [, b]) => sum + b, 0);
+      if (gap > 0.02 * size + 20 * both.length) throw new Error("dört işletmecinin toplamı ENTSO-E'nin değeriyle tutmuyor, kullanılmadı");
+      const count = fillMissing(generation[id], total);
+      problems.push(count ? `DE ${name}: ENTSO-E'de olmayan ${count} adım dört işletmecinin toplamıyla dolduruldu (SMARD, TenneT)`
+        : `DE ${name}: ENTSO-E'de yok, dört işletmeciden biri de henüz yayımlamadı`);
+      filled += count;
+    } catch (error) {
+      problems.push(`DE ${name}: ${error.message}`);
+    }
+  }
+  return filled;
+}
+
+// TenneT'in sayfası. Erişim reddedilirse (HTTP 4xx) yinelenmez.
+async function fetchPage(url, options = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let problem;
+    try {
+      const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
+      if (response.ok) return await response.text();
+      problem = `HTTP ${response.status}`;
+      if (response.status < 500) attempt = 3;
+    } catch (error) {
+      problem = error.name === "TimeoutError" ? "60 saniyede yanıt gelmedi" : error.message;
+    }
+    if (attempt >= 3) throw new Error(`TenneT alınamadı (${problem})`);
+    await sleep(attempt * 5000);
+  }
 }
 
 // Türkiye: EPİAŞ Şeffaflık Platformu. Dört servis, toplam dört istek.
@@ -517,6 +582,11 @@ async function topUpDay(date, gaps) {
       const credit = day.meta.attribution.find((entry) => entry.id === source);
       if (!credit) day.meta.attribution.push({ ...ATTRIBUTION[source], zones: [zone] });
       else if (Array.isArray(credit.zones) && !credit.zones.includes(zone)) credit.zones.push(zone);
+      for (const [extra, list] of Object.entries(result.alsoCredit || {})) if (list.includes(zone)) {
+        const entry = day.meta.attribution.find(({ id }) => id === extra);
+        if (!entry) day.meta.attribution.push({ ...ATTRIBUTION[extra], zones: [zone] });
+        else if (Array.isArray(entry.zones) && !entry.zones.includes(zone)) entry.zones.push(zone);
+      }
       report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
       filled += gained;
     }
@@ -525,7 +595,10 @@ async function topUpDay(date, gaps) {
     console.log(`${date}: kaynaklarda henüz yeni veri yok, dosya değiştirilmedi`);
     return false;
   }
-  day.meta.toppedUpAt = new Date().toISOString();
+  // Günü saklayan okuyucu, dosyadaki ve dizindeki collectedAt'i karşılaştırır; ikisi birlikte ilerlemezse eklenen değerleri
+  // ya hiç almaz ya da günü her seferinde yeniden indirir. Tam toplanma anı ayrıca saklanır (renewDays).
+  day.meta.fullyCollectedAt ??= day.meta.collectedAt;
+  day.meta.collectedAt = day.meta.toppedUpAt = new Date().toISOString();
   day.zones = Object.fromEntries(Object.entries(day.zones).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(file, JSON.stringify(reconcile(day)));
   const summary = `${date} tamamlandı (adım): ${report.join("; ")}`;
@@ -698,8 +771,8 @@ async function collectDay(date, options) {
 }
 
 // Dizin, klasördeki gün dosyalarından yeniden kurulur. updatedAt, açık duran sayfanın yeni veriyi fark
-// etmesi içindir. collected, kesinleşmiş her günün son toplanma anıdır; gün dosyalarını saklayan bir okuyucu
-// yeniden toplanan günü bununla fark eder.
+// etmesi içindir. collected, kesinleşmiş her günün değerlerinin son değiştiği andır (toplama ya da tamamlama); gün
+// dosyalarını saklayan bir okuyucu değişen günü bununla fark eder.
 function updateIndex() {
   mkdirSync(new URL("public/data/days/", root), { recursive: true });
   const days = readdirSync(new URL("public/data/days/", root))
@@ -771,7 +844,7 @@ function renewDays() {
     if (!meta.final || (meta.version || 1) < DATA_VERSION) continue;
     const due = RENEW_AFTER_DAYS.some((days) => {
       const from = startOf(date) + (1 + days) * DAY_MS;
-      return Date.now() >= from && Date.now() < from + RENEW_TRY_DAYS * DAY_MS && !(Date.parse(meta.collectedAt) >= from);
+      return Date.now() >= from && Date.now() < from + RENEW_TRY_DAYS * DAY_MS && !(Date.parse(meta.fullyCollectedAt ?? meta.collectedAt) >= from);
     });
     if (due) out.push(date);
   }
