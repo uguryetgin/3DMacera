@@ -228,7 +228,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   const alsoCredit = {};
   if (wanted.includes("IE") && !unavailable && await fillIreland(zones, startMs, problems)) alsoCredit.eirgrid = ["IE"];
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
-  if (zones.DE && await fillGermany(zones.DE.generation, startMs, problems)) Object.assign(alsoCredit, { smard: ["DE"], tennet: ["DE"] });
+  if (zones.DE && await fillGermany(zones.DE, startMs, problems)) Object.assign(alsoCredit, { smard: ["DE"], tennet: ["DE"] });
 
   // 2) Tahmin ve ticaret
   const forecasts = () => Object.keys(zones).filter((zone) => !entsoe.TRADE_ONLY.includes(zone)).map((zone) => async () => {
@@ -326,14 +326,14 @@ async function fillIreland(zones, startMs, problems) {
 
 // Almanya'nın ENTSO-E'de boş kalan rüzgâr ve güneş adımlarını dört işletmecinin toplamıyla doldurur; dolu adıma dokunmaz.
 // Dönüş: doldurulan adım sayısı.
-async function fillGermany(generation, startMs, problems) {
+async function fillGermany(zone, startMs, problems) {
+  const { generation } = zone;
   let filled = 0;
   for (const [id, name] of [["wind", "rüzgâr"], ["solar", "güneş"]]) {
     const late = (value, i) => value == null && startMs + (i + 1) * STEP_MINUTES * 60000 + NATIONAL_LATE_MS <= Date.now();
     if (!generation[id].some(late)) continue;
     try {
-      const smardSeries = [];
-      for (const [filter, area] of germany.OTHERS[id]) {
+      const readArea = async ([filter, area]) => {
         const read = async (url) => {
           const { body, error } = await fetchJson(url);
           if (error) throw new Error(`SMARD ${area} alınamadı (${error})`);
@@ -341,8 +341,10 @@ async function fillGermany(generation, startMs, problems) {
         };
         const index = await read(smard.areaIndexUrl(filter, area)), series = [];
         for (const week of smard.weeksFor(index.timestamps ?? [], startMs, startMs + DAY_MS)) series.push(...(await read(smard.areaWeekUrl(filter, area, week))).series);
-        smardSeries.push(series);
-      }
+        return series;
+      };
+      const smardSeries = [];
+      for (const source of germany.OTHERS[id]) smardSeries.push(await readArea(source));
       const page = await fetchPage(germany.pageUrl(id)), tennet = [];
       for (const date of germany.dates(startMs)) {
         const { url, body } = germany.dayRequest(page, date);
@@ -357,6 +359,16 @@ async function fillGermany(generation, startMs, problems) {
       problems.push(count ? `DE ${name}: ENTSO-E'de olmayan ${count} adım dört işletmecinin toplamıyla dolduruldu (SMARD, TenneT)`
         : `DE ${name}: ENTSO-E'de yok, dört işletmeciden biri de henüz yayımlamadı`);
       filled += count;
+      if (id === "solar" && generation.solar.some(late)) {
+        const plans = [];
+        for (const area of germany.TSOS) plans.push(await readArea([germany.FORECAST, area]));
+        const estimate = germany.estimate(generation.solar, smardSeries, tennet, plans, germany.TSOS, startMs, STEP_MINUTES, Date.now());
+        if (estimate) {
+          zone.estimate = estimate;
+          filled += filledSteps(estimate.solar);
+          problems.push(`DE güneş: ${filledSteps(estimate.solar)} adımın tahmini ayrı alana yazıldı (${estimate.forecastOf.join(", ")} için gün öncesi tahmin)`);
+        }
+      }
     } catch (error) {
       problems.push(`DE ${name}: ${error.message}`);
     }
@@ -610,7 +622,10 @@ async function topUpDay(date, gaps) {
       // Önce yalnızca boş adımlar sayılır (değiştirmeden): ilerleme yoksa bu ülkeye dokunulmaz.
       const gained = (target.demand.filter((v, i) => v == null && fresh.demand?.[i] != null).length)
         + Array.from({ length: STEPS }, (_, i) => sourceIds.some((id) => target.generation[id][i] == null && fresh.generation?.[id]?.[i] != null)).filter(Boolean).length;
-      if (gained === 0) continue;
+      // Tahmin, daha çok adımı kapsıyorsa yenilenir; aynı adımların küçük değişikliği günü yeniden yazdırmaz.
+      const estimated = Math.max(0, filledSteps(fresh.estimate?.solar) - filledSteps(target.estimate?.solar));
+      if (gained + estimated === 0) continue;
+      if (estimated) target.estimate = fresh.estimate;
       const demand = fillMissing(target.demand, fresh.demand);
       const generation = fillGeneration(target.generation, fresh.generation);
       if (target.resolutionMinutes == null && fresh.resolutionMinutes != null) target.resolutionMinutes = fresh.resolutionMinutes;
@@ -625,7 +640,8 @@ async function topUpDay(date, gaps) {
         else if (Array.isArray(entry.zones) && !entry.zones.includes(zone)) entry.zones.push(zone);
       }
       report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
-      filled += gained;
+      if (estimated) report.push(`${zone} güneş tahmini ${filledSteps(target.estimate.solar)} adım`);
+      filled += gained + estimated;
     }
     const hours = mergeHours(storedHours(day.meta), result.fuelHours);
     if (hours.gained > 0) {
@@ -642,6 +658,7 @@ async function topUpDay(date, gaps) {
   // ya hiç almaz ya da günü her seferinde yeniden indirir. Tam toplanma anı ayrıca saklanır (renewDays).
   day.meta.fullyCollectedAt ??= day.meta.collectedAt;
   day.meta.collectedAt = day.meta.toppedUpAt = new Date().toISOString();
+  germany.settle(day.zones.DE);
   day.zones = Object.fromEntries(Object.entries(day.zones).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(file, JSON.stringify(reconcile(day)));
   const summary = `${date} tamamlandı (adım): ${report.join("; ")}`;
@@ -705,7 +722,7 @@ async function collectDay(date, options) {
         const own = measured();
         fillMissing(fresh.demand, before.demand);
         if (fresh.generation) fillGeneration(fresh.generation, before.generation);
-        for (const key of ["price", "trade", "forecast", "forecastType"]) {
+        for (const key of ["price", "trade", "forecast", "forecastType", "estimate"]) {
           if (before[key] && !fresh[key]) fresh[key] = before[key];
         }
         for (const key of ["eur", "try"]) fillMissing(fresh.price?.[key], before.price?.[key]);
@@ -791,6 +808,7 @@ async function collectDay(date, options) {
   }
   if (options.live && !europeReady) annotate("warning", `${date}: Avrupa kaynağı eksik, geçici veri korundu`);
 
+  germany.settle(zones.DE);
   const out = {
     meta: {
       sample: false,

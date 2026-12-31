@@ -77,10 +77,10 @@ function run(days, now, args, { broken = "", epias = null, forecast = false, ger
           const from = Date.parse(q.get("start") + "Z"), five = endpoint === "ElectricityProdex5MinRealtime", time = five ? "Minutes5UTC" : endpoint === "GenerationProdTypeExchange" ? "TimeUTC" : "HourUTC";
           return Response.json({ records: Array.from({ length: five ? 288 : 24 }, (_, i) => ["DK1", "DK2"].map((PriceArea) => ({ PriceArea, [time]: new Date(from + i * (five ? 300000 : 3600000)).toISOString().slice(0, 19), ...denmark[endpoint] }))).flat() });
         }
-        const area_ = url.pathname.match(/chart_data\\/(4067|4068|1225)\\/(\\w+)\\/(index)?/);
+        const area_ = url.pathname.match(/chart_data\\/(4067|4068|1225|125)\\/(\\w+)\\/(index)?/);
         if (germany && area_) {
           const week = Date.parse("2026-02-15T23:00:00Z");
-          return Response.json(area_[3] ? { timestamps: [week] } : { series: Array.from({ length: 672 }, (_, i) => [week + i * 900000, area_[1] === "1225" ? 5 : 10]) });
+          return Response.json(area_[3] ? { timestamps: [week] } : { series: Array.from({ length: 672 }, (_, i) => [week + i * 900000, area_[1] === "4068" && area_[2] === germany.late ? null : area_[1] === "125" ? 7 : area_[1] === "1225" ? 5 : 10]) });
         }
         console.log("istek " + endpoint + " " + from + " " + q.get("periodStart") + " " + q.get("periodEnd") + (url.host === "www.smard.de" ? url.pathname : ""));
         if (endpoint === ${JSON.stringify(broken)}) return new Response("", { status: 503 });
@@ -336,6 +336,23 @@ test("ENTSO-E'nin vermediği Alman rüzgârı ve güneşi dört işletmecinin to
   assert.deepEqual(meta.attribution.find(({ id }) => id === "tennet").zones, ["DE"]);
   assert.deepEqual(meta.attribution.find(({ id }) => id === "smard").zones, ["DE"]);
   assert.deepEqual(r.requests.filter((x) => x.includes("tennet MW_E")), ["istek tennet MW_E sayfa", "istek tennet MW_E 2026-02-17", "istek tennet MW_E 2026-02-18"]);
+});
+
+test("Amprion güneşi yayımlamadıysa ölçüm boş kalır, tahmin ayrı alana yazılır; ölçüm gelince tahmin silinir", () => {
+  const before = () => finalDay("2026-02-17", "2026-02-19T22:00:00Z", ({ zones, meta }) => { meta.attribution[0].id = "entsoe"; Object.assign(zones.DE.generation, { wind: row(5), solar: row(5) }); });
+  const args = ["--finalize=2", "--max=1", "--source=entsoe"];
+  const first = run([before(), emptyGermany("2026-02-18", "2026-02-19T01:00:00Z")], "2026-02-19T12:30:00Z", args, { germany: { tennet: 1000, late: "Amprion" } });
+  const day = first.days["2026-02-18"];
+  assert.deepEqual(day.zones.DE.generation.wind, row(1140), first.stderr + first.stdout);
+  assert.deepEqual(day.zones.DE.generation.solar, row(null));
+  assert.deepEqual(day.zones.DE.estimate, { solar: row(1108), forecastOf: ["Amprion"] });
+  assert.deepEqual(day.meta.attribution.find(({ id }) => id === "smard").zones, ["DE"]);
+  // Tahmin değişmediyse gün yeniden yazılmaz
+  const again = run([before(), day], "2026-02-19T13:30:00Z", args, { germany: { tennet: 1001, late: "Amprion" } });
+  assert.equal(again.days["2026-02-18"].meta.collectedAt, day.meta.collectedAt);
+  const last = run([before(), day], "2026-02-19T23:30:00Z", args, { germany: { tennet: 1000 } });
+  assert.deepEqual(last.days["2026-02-18"].zones.DE.generation.solar, row(1120));
+  assert.equal("estimate" in last.days["2026-02-18"].zones.DE, false);
 });
 
 test("TenneT'in sitesi yanıt vermezse Almanya boş kalır, kısmi toplam yazılmaz, gün değişmez", () => {

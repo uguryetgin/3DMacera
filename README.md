@@ -208,7 +208,12 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
 - `meta.start`: günün başladığı an (UTC), `meta.stepMinutes`: adım uzunluğu, `meta.timezone`: gösterim saat dilimi.
 - `zones.<ülke>.generation.<kaynak>`: adım başına MW değerleri; her değer, döneminin **başlangıcını** gösterir.
 - `zones.<ülke>.demand` (MW) aynı uzunlukta bir dizidir.
-- `zones.<ülke>.forecast.wind` / `.solar` (MW): gün öncesi tahmin; yalnızca yayımlanan ülkelerde bulunur.
+- `zones.<ülke>.forecast.wind` / `.solar` (MW): gün öncesi tahmin; yalnızca yayımlanan ülkelerde bulunur. Kaynağı ENTSO-E'dir
+  (A69; Danimarka, Büyük Britanya ve Türkiye'de ülkenin kendi kaynağı). Almanya'nınki SMARD'ın gün öncesi tahminiyle aynıdır.
+- `zones.DE.estimate.solar` (MW): Almanya güneşinin **tahmini**, yalnız ölçümü henüz yayımlanmayan adımlarda. Yayımlayan işletmecinin
+  ölçümü (SMARD, TenneT) ile `estimate.forecastOf` içindeki işletmecilerin SMARD'daki gün öncesi tahmininin toplamıdır. Amprion
+  güneşi bir gün geç yayımladığı için en son günde bulunur, ölçüm gelince silinir. Günlük toplamın ortalama sapması 4–29 Aralık
+  2026'da 1,5 GWh, yalnız gün öncesi tahminle 5,7 GWh. Haritada gösterilmez, üretime katılmaz.
 - `zones.<ülke>.trade.net` ve `.partners.<komşu>` (MW): planlanan ticaret; pozitif ithalat, negatif ihracat.
 - `zones.<ülke>.price.eur` (EUR/MWh): gün öncesi piyasa fiyatı; çok bölgeli ülkelerde bölgelerin ortalaması,
   bölgeler `price.zones` altında. Türkiye'de `price.try` TL/MWh karşılığıdır.

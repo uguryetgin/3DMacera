@@ -61,3 +61,32 @@ export function combine(smard, tennet, startMs, steps, stepMinutes) {
     return parts.every((part) => part.has(ms)) ? Math.round(parts.reduce((total, part) => total + part.get(ms), 0)) : null;
   });
 }
+
+// Güneşi ülke olarak henüz yayımlanmayan adımların tahmini: yayımlayan işletmecinin ölçümü, yayımlamayanın SMARD'daki gün
+// öncesi tahmini (süzgeç 125). Amprion güneşi bir gün geç verir. 4–29 Aralık 2026'da günlük toplamın ortalama sapması
+// 1,5 GWh (en çok 5,9); yalnız gün öncesi tahminle 5,7 (en çok 17,7). Ölçüm değildir, generation'a yazılmaz.
+export const FORECAST = 125;
+export const TSOS = [...OTHERS.solar.map(([, area]) => area), "TenneT"];
+
+// measured: ülkenin güneşi; plans: TSOS sırasıyla [[an (ms), MWh ya da null]]. Tahmin gereken adım yoksa null döner.
+export function estimate(measured, smard, tennet, plans, names, startMs, stepMinutes, nowMs) {
+  const mw = (series) => new Map(series.filter(([, value]) => Number.isFinite(value)).map(([ms, value]) => [ms, value * 4]));
+  const parts = [...smard.map(mw), new Map(tennet)], planned = plans.map(mw), used = new Set();
+  const solar = measured.map((value, i) => {
+    const ms = startMs + i * stepMinutes * 60000;
+    if (value != null || ms + stepMinutes * 60000 > nowMs) return null;
+    const values = parts.map((part, k) => part.get(ms) ?? planned[k].get(ms));
+    if (values.some((v) => v == null)) return null;
+    parts.forEach((part, k) => { if (!part.has(ms)) used.add(names[k]); });
+    return Math.round(values.reduce((a, b) => a + b, 0));
+  });
+  return solar.some((v) => v != null) ? { solar, forecastOf: [...used] } : null;
+}
+
+// Ölçümü gelen adımın tahmini silinir.
+export function settle(zone) {
+  const row = zone?.estimate?.solar;
+  if (!row) return;
+  row.forEach((_, i) => { if (zone.generation.solar[i] != null) row[i] = null; });
+  if (row.every((v) => v == null)) delete zone.estimate;
+}

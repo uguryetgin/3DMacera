@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { combine, dates, dayRequest, rows } from "./lib/germany.mjs";
+import { combine, dates, dayRequest, estimate, rows, settle } from "./lib/germany.mjs";
 
 const page = (data) => `<form method="post" id="dateForm" action="/sayfa?tx%5Bcontroller%5D=T&amp;cHash=4a0d"><div>
   <input type="hidden" name="tx[__trustedProperties]" value="{&quot;sDate&quot;:1}imza" /></div>
@@ -42,4 +42,24 @@ test("Toplam yalnız dört işletmecinin de dolu olduğu adımda yazılır; SMAR
   const tennet = [[start, 1000.4], [start + 2 * quarter, 7]];
   assert.deepEqual(combine(smard, tennet, start, 4, 15), [1400, null, null, null]);
   assert.deepEqual(combine([smard[0], []], tennet, start, 2, 15), [null, null]);
+});
+
+test("Tahmin yalnız ölçümü olmayan adımda yazılır; yayımlamayan işletmecinin yerine gün öncesi tahmini konur", () => {
+  const smard = [[[start, 100], [start + quarter, 100], [start + 2 * quarter, 100]], [[start, 5]]];
+  const tennet = [[start, 1000], [start + quarter, 1000], [start + 2 * quarter, 1000]];
+  const plans = [[[start + quarter, 1]], [[start, 9], [start + quarter, 10], [start + 2 * quarter, null]], [[start + quarter, 1]]];
+  assert.deepEqual(estimate([1420, null, null, null], smard, tennet, plans, ["A", "B", "C"], start, 15, start + 24 * 3600000),
+    { solar: [null, 1440, null, null], forecastOf: ["B"] });
+  assert.equal(estimate([1420, 1, 1, 1], smard, tennet, plans, ["A", "B", "C"], start, 15, start + 24 * 3600000), null);
+  assert.equal(estimate([null, null, null, null], smard, tennet, plans, ["A", "B", "C"], start, 15, start), null, "gelecekteki adıma tahmin yazılmaz");
+});
+
+test("Ölçüm gelince tahmin o adımdan, hiç adımı kalmayınca dosyadan çıkar", () => {
+  const zone = { generation: { solar: [1, null] }, estimate: { solar: [7, 8], forecastOf: ["B"] } };
+  settle(zone);
+  assert.deepEqual(zone.estimate, { solar: [null, 8], forecastOf: ["B"] });
+  zone.generation.solar[1] = 2;
+  settle(zone);
+  assert.equal("estimate" in zone, false);
+  settle({});
 });
