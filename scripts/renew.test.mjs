@@ -34,7 +34,7 @@ function finalDay(date, collectedAt, change = () => {}) {
 
 // Kopya depoda toplayıcıyı çalıştırır. Kaynak, istenen aralığın her adımı için gaz 150, güneş 30 (Fransa'da yok), Almanya'da rüzgâr 25,
 // talep 510 ve Almanya'nın her komşusundan 20 MW ithalatını verir.
-function run(days, now, args, { broken = "", epias = null, forecast = false, germany = null, denmark = null, ireland = null, silent = "" } = {}) {
+function run(days, now, args, { broken = "", epias = null, forecast = false, germany = null, denmark = null, ireland = null, semo = null, silent = "" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "harita-"));
   try {
     for (const f of ["package.json", "src", "scripts"])
@@ -69,6 +69,14 @@ function run(days, now, args, { broken = "", epias = null, forecast = false, ger
             const [y, m, d, time] = new Date(first + i * 900000).toISOString().slice(0, 19).split(/[-T]/);
             return { FieldName, Region: "ROI", Value, EffectiveTime: d + "-" + month[m - 1] + "-" + y + " " + time };
           })) });
+        }
+        if (url.host === "reports.sem-o.com") {
+          console.log("istek semo " + q.get("StartTime") + " " + q.get("page"));
+          const semo = ${JSON.stringify(semo)}, [from, to] = q.get("StartTime").slice(2).split("<").map((t) => Date.parse(t + "Z"));
+          if (semo == null) return new Response("", { status: 403 });
+          const { UNITS } = await import("./scripts/lib/semo.mjs"), units = Object.values(UNITS).flat(), items = [];
+          for (let ms = from; ms < to; ms += 1800000) for (const ResourceName of units) items.push({ ResourceName, StartTime: new Date(ms).toISOString().slice(0, 19), MeteredMW: semo });
+          return Response.json({ pagination: { totalItems: items.length }, items });
         }
         const denmark = ${JSON.stringify(denmark)};
         if (denmark && url.host === "api.energidataservice.dk") {
@@ -448,4 +456,32 @@ test("ENTSO-E'nin boş bıraktığı İrlanda rüzgârı ve tüketimi EirGrid'de
   const blocked = run([irishDay()], "2026-02-14T12:00:00Z", ["--renew", "2026-02-10"]);
   assert.deepEqual(irish(blocked), [[null], [30], [510]]);
   assert.match(blocked.stdout, /not: IE: EirGrid alınamadı \(HTTP 403\)/);
+});
+
+const irishFuels = () => finalDay("2026-02-10", "2026-02-11T01:00:00Z", (day) => {
+  for (const id of ["gas", "coal", "other", "hydro"]) day.zones.IE.generation[id] = row(700).fill(null, 40, 44);
+  day.meta.attribution = [{ id: "entsoe", zones: europe }];
+});
+const fuels = (day) => ["gas", "coal", "other", "hydro"].map((id) => [...new Set(day.zones.IE.generation[id])]);
+
+test("İrlanda'nın boş yakıt adımları SEMO'nun santral ölçümüyle dolar; yalnız o saatler sorulur, dolu adım değişmez", () => {
+  const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
+  const r = run([irishFuels()], "2026-02-14T12:00:00Z", ["--topup", "2026-02-10"], { ireland, semo: 10, silent: "IE" });
+  const day = r.days["2026-02-10"];
+  assert.deepEqual(fuels(day), [[700, 180], [700, 80], [700, 140], [700, 420]], r.stderr + r.stdout);
+  assert.deepEqual(day.zones.IE.generation.gas.slice(39, 45), [700, 180, 180, 180, 180, 700]);
+  const credit = day.meta.attribution.find(({ id }) => id === "semo");
+  assert.deepEqual([credit.zones, credit.statement], [["IE"], "Supported by EirGrid Group Data"]);
+  // ENTSO-E bütün gün sustuğu için bütün gün sorulur; tek sayfada biter
+  assert.deepEqual(r.requests.filter((line) => line.includes("semo")), ["istek semo >=2026-02-09T21:00:00<2026-02-10T21:00:00 1"]);
+});
+
+test("Bir buçuk günden yeni boşluk için SEMO sorulmaz; SEMO yanıt vermezse gün yine toplanır", () => {
+  const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
+  const early = run([irishFuels()], "2026-02-11T05:00:00Z", ["--topup", "2026-02-10"], { ireland, semo: 10, silent: "IE" });
+  assert.deepEqual(early.requests.filter((line) => line.includes("semo")), []);
+  assert.deepEqual(fuels(early.days["2026-02-10"])[0], [700, null]);
+  const blocked = run([irishFuels()], "2026-02-14T12:00:00Z", ["--topup", "2026-02-10"], { ireland, silent: "IE" });
+  assert.match(blocked.stdout, /not: IE: SEMO alınamadı \(HTTP 403\)/);
+  assert.deepEqual(fuels(blocked.days["2026-02-10"])[0], [700, null]);
 });

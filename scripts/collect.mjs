@@ -39,6 +39,7 @@ import * as entsoe from "./lib/entsoe.mjs";
 import * as smard from "./lib/smard.mjs";
 import * as germany from "./lib/germany.mjs";
 import * as eirgrid from "./lib/eirgrid.mjs";
+import * as semo from "./lib/semo.mjs";
 import * as epias from "./lib/epias.mjs";
 import * as energinet from "./lib/energinet.mjs";
 import { mergeHours, storedHours } from "./lib/dk-hours.mjs";
@@ -64,6 +65,8 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
 // ENTSO-E'nin olağan gecikmesi birkaç saattir; ülkelerin kendi kaynağına ancak bundan uzun boşlukta bakılır.
 const NATIONAL_LATE_MS = 6 * 3600000;
+// SEMO santral ölçümünü yaklaşık bir buçuk gün sonra yayımlar; daha yeni boşluk için sorulmaz
+const SEMO_LATE_MS = 36 * 3600000;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
 // Kaynaklar ilk yayımladıkları değeri (yanlış sıfırlar dahil) günler sonra düzeltebiliyor. Kesinleşmiş gün,
@@ -107,6 +110,7 @@ const ATTRIBUTION = {
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
   },
   eirgrid: eirgrid.CREDIT,
+  semo: semo.CREDIT,
   // ENTSO-E vermediğinde Almanya'nın rüzgârı ve güneşi
   tennet: { id: "tennet", name: "TenneT TSO GmbH", url: "https://netztransparenz.tennet.eu/electricity-market/transparency-pages/transparency-germany" },
 };
@@ -226,7 +230,10 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
 
   // Kaynak hiç yanıt vermediyse gerisi sorulmaz.
   const alsoCredit = {};
-  if (wanted.includes("IE") && !unavailable && await fillIreland(zones, startMs, problems)) alsoCredit.eirgrid = ["IE"];
+  if (wanted.includes("IE") && !unavailable) {
+    if (await fillIreland(zones, startMs, problems)) alsoCredit.eirgrid = ["IE"];
+    if (zones.IE && await fillIrishFuels(zones.IE.generation, startMs, problems)) alsoCredit.semo = ["IE"];
+  }
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
   if (zones.DE && await fillGermany(zones.DE, startMs, problems)) Object.assign(alsoCredit, { smard: ["DE"], tennet: ["DE"] });
 
@@ -321,6 +328,28 @@ async function fillIreland(zones, startMs, problems) {
     zones.IE = zone;
     problems.push(`IE: ENTSO-E'de olmayan adımlar EirGrid'den dolduruldu (${Object.entries(counts).map(([name, count]) => `${name} ${count}`).join(", ")})`);
   }
+  return filled;
+}
+
+// ENTSO-E'nin gaz, kömür, diğer ve hidroelektrik için boş bıraktığı adımları SEMO'nun santral ölçümüyle doldurur; yalnız boş saatleri
+// kapsayan aralığı sorar. Dönüş: doldurulan adım sayısı.
+async function fillIrishFuels(generation, startMs, problems) {
+  const ids = Object.keys(semo.UNITS), at = (i) => startMs + i * STEP_MINUTES * 60000;
+  const missing = Array.from({ length: STEPS }, (_, i) => i).filter((i) => at(i + 1) + SEMO_LATE_MS <= Date.now() && ids.some((id) => generation[id][i] == null));
+  if (missing.length === 0) return 0;
+  const half = 30 * 60000, from = Math.floor(at(missing[0]) / half) * half, to = Math.ceil(at(missing.at(-1) + 1) / half) * half, items = [];
+  for (let page = 1, pages = 1; page <= pages; page++) {
+    const { body, error } = await fetchJson(semo.url(from, to, page));
+    if (error) {
+      problems.push(`IE: SEMO alınamadı (${error})`);
+      return 0;
+    }
+    if (page === 1) pages = semo.pageCount(body);
+    items.push(...(body.items ?? []));
+  }
+  const fresh = semo.convert(items, startMs, STEPS, STEP_MINUTES);
+  const counts = ids.map((id) => [id, fillMissing(generation[id], fresh[id])]), filled = counts.reduce((sum, [, count]) => sum + count, 0);
+  if (filled) problems.push(`IE: ENTSO-E'de olmayan adımlar SEMO'dan dolduruldu (${counts.map(([id, count]) => `${id} ${count}`).join(", ")})`);
   return filled;
 }
 
