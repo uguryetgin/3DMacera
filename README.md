@@ -274,13 +274,16 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
   ortalanmış, termik üretim gün bitene kadar "Diğer" sınıfına konmuş, talep üretim ve net ithalattan hesaplanmıştır.
 - İrlanda'nın güneşi ve ENTSO-E'de boş kalan rüzgâr ile tüketim adımları: [EirGrid](https://www.smartgriddashboard.com/roi/),
   [Open Data Licence](https://www.smartgriddashboard.com/roi/open-data-license/) ("Supported by EirGrid Group Data").
-- İrlanda'nın ENTSO-E'de boş kalan gaz, kömür, diğer ve hidroelektrik adımları: [SEMO BM-086](https://www.sem-o.com/market-data/dynamic-reports/#BM-086)
-  santral ölçümü, aynı lisans ("Supported by EirGrid Group Data"). **Değişiklik:** ENTSO-E'nin saydığı santraller onun türleriyle
-  toplanmıştır (liste `scripts/lib/semo.mjs` içinde). Veri yaklaşık bir buçuk gün sonra gelir.
+  **Değişiklik:** değerler tam sayıya yuvarlanmış, gün doğumu ve batımındaki küçük eksi güneş ölçümleri sıfır sayılmıştır.
+- İrlanda'nın gaz, kömür, diğer ve hidroelektriği, gün bittikten yaklaşık iki gün sonra: [SEMO BM-086](https://www.sem-o.com/market-data/dynamic-reports/#BM-086)
+  santral ölçümü, aynı lisans; lisans SEMO'yu adıyla kapsar ("Supported by EirGrid Group Data"). **Değişiklik:** santraller türlerine
+  toplanmıştır (liste `scripts/lib/semo.mjs` içinde). Son iki gün ENTSO-E'den gelir; ENTSO-E Huntstown 1, Poolbeg, Tynagh, çöp yakma ve
+  küçük gaz santrallerini saymadığı için SEMO'ya geçen günde toplam artar (4–29 Aralık 2026'da ortalama 480, günden güne 200–1.030 MW).
+  Geçen günün dosyasında `meta.fuelSource.IE` `"semo"`dur. Türler ENTSO-E'nin sınıfıyladır: Great Island (gaz) "diğer"de, Edenderry
+  (biyokütle) "kömür"dedir.
 - Aylık üretim karışımı (`monthly.json`): [Ember, Monthly Electricity Data](https://ember-energy.org/data/monthly-electricity-data/),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). **Değişiklik:** her ülkenin yalnız son tam ayı alınmış, değerler GWh'ye
   çevrilmiş, biyoenerji ile öteki fosil ve yenilenebilir kaynaklar "diğer"de toplanmıştır.
-  **Değişiklik:** değerler tam sayıya yuvarlanmış, gün doğumu ve batımındaki küçük eksi güneş ölçümleri sıfır sayılmıştır.
 - Büyük Britanya: NESO, [NESO Open Data Licence](https://www.neso.energy/data-portal/neso-open-licence)
   ("Supported by National Energy SO Open Data"). **Değişiklik:** üretim kalemleri yedi sınıfa toplanmış,
   talep ulusal talep ile gömülü rüzgâr ve güneşin toplamı olarak hesaplanmıştır.

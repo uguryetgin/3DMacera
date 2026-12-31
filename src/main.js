@@ -345,6 +345,7 @@ async function init() {
     if (sources.length > 0) footer.append(`; ${t.changes}. `);
     if (sources.some((source) => source.id === "entsoe" && source.zones?.some((zone) => ["AL", "BA", "CH", "CY", "NL"].includes(zone)))) footer.append(`${t.entsoeCoverage}. `);
     if (day.zones.UA || day.zones.MT) footer.append(`${t.tradeOnly}. `);
+    if (day.zones.IE) footer.append(`${t.irishFuels}. `);
     if (day.meta.collectedAt) footer.append(`${t.collected}: ${fmt.stamp.format(Date.parse(day.meta.fullyCollectedAt ?? day.meta.collectedAt))}. `);
     if (day.meta.toppedUpAt) footer.append(`${t.toppedUp}: ${fmt.stamp.format(Date.parse(day.meta.toppedUpAt))}. `);
     footer.append(`${t.boundaries}. ${t.flagsCredit}.`);

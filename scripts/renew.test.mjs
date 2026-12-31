@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { ZONES, SOURCES } from "../src/config.js";
 import { EIC, PARTNERS, TRADE_ONLY } from "./lib/entsoe.mjs";
 import { FILTERS } from "./lib/smard.mjs";
+import { UNITS } from "./lib/semo.mjs";
 
 const europe = Object.values(ZONES).filter((c) => !["TR", "GB", "DK"].includes(c));
 const row = (v) => Array(96).fill(v);
@@ -464,24 +465,51 @@ const irishFuels = () => finalDay("2026-02-10", "2026-02-11T01:00:00Z", (day) =>
 });
 const fuels = (day) => ["gas", "coal", "other", "hydro"].map((id) => [...new Set(day.zones.IE.generation[id])]);
 
-test("İrlanda'nın boş yakıt adımları SEMO'nun santral ölçümüyle dolar; yalnız o saatler sorulur, dolu adım değişmez", () => {
-  const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
+const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
+const fromSemo = ["gas", "coal", "other", "hydro"].map((id) => [UNITS[id].length * 20]); // her santral 10 MWh, yani 20 MW
+const semoRequests = (r) => r.requests.filter((line) => line.includes("semo"));
+
+test("Bitiminden 36 saat sonra İrlanda'nın gaz, kömür, diğer ve hidroelektriği bütün gün SEMO'dan gelir; öteki değerler değişmez", () => {
   const r = run([irishFuels()], "2026-02-14T12:00:00Z", ["--topup", "2026-02-10"], { ireland, semo: 10, silent: "IE" });
   const day = r.days["2026-02-10"];
-  assert.deepEqual(fuels(day), [[700, 180], [700, 80], [700, 140], [700, 420]], r.stderr + r.stdout);
-  assert.deepEqual(day.zones.IE.generation.gas.slice(39, 45), [700, 180, 180, 180, 180, 700]);
+  assert.deepEqual(fuels(day), fromSemo, r.stderr + r.stdout);
+  assert.deepEqual(day.meta.fuelSource, { IE: "semo" });
+  assert.deepEqual([new Set(day.zones.IE.demand), new Set(day.zones.FR.generation.gas)], [new Set([500]), new Set([100])]);
   const credit = day.meta.attribution.find(({ id }) => id === "semo");
   assert.deepEqual([credit.zones, credit.statement], [["IE"], "Supported by EirGrid Group Data"]);
-  // ENTSO-E bütün gün sustuğu için bütün gün sorulur; tek sayfada biter
-  assert.deepEqual(r.requests.filter((line) => line.includes("semo")), ["istek semo >=2026-02-09T21:00:00<2026-02-10T21:00:00 1"]);
+  assert.deepEqual(semoRequests(r), ["istek semo >=2026-02-09T21:00:00<2026-02-10T21:00:00 1"]);
+  assert.notEqual(day.meta.collectedAt, "2026-02-11T01:00:00Z", "günü saklayan okuyucu değişikliği görmeli");
 });
 
-test("Bir buçuk günden yeni boşluk için SEMO sorulmaz; SEMO yanıt vermezse gün yine toplanır", () => {
-  const ireland = { SOLAR_ACTUAL: 44, WIND_ACTUAL: 31, SYSTEM_DEMAND: 512 };
-  const early = run([irishFuels()], "2026-02-11T05:00:00Z", ["--topup", "2026-02-10"], { ireland, semo: 10, silent: "IE" });
-  assert.deepEqual(early.requests.filter((line) => line.includes("semo")), []);
-  assert.deepEqual(fuels(early.days["2026-02-10"])[0], [700, null]);
+test("36 saat dolmadan SEMO sorulmaz; SEMO yanıt vermezse ENTSO-E'nin değeri kalır", () => {
+  const early = run([irishFuels()], "2026-02-12T08:59:00Z", ["--topup", "2026-02-10"], { ireland, semo: 10, silent: "IE" });
+  assert.deepEqual([semoRequests(early), fuels(early.days["2026-02-10"])[0], early.days["2026-02-10"].meta.fuelSource], [[], [700, null], undefined]);
   const blocked = run([irishFuels()], "2026-02-14T12:00:00Z", ["--topup", "2026-02-10"], { ireland, silent: "IE" });
   assert.match(blocked.stdout, /not: IE: SEMO alınamadı \(HTTP 403\)/);
-  assert.deepEqual(fuels(blocked.days["2026-02-10"])[0], [700, null]);
+  assert.deepEqual([fuels(blocked.days["2026-02-10"])[0], blocked.days["2026-02-10"].meta.fuelSource], [[700, null], undefined]);
+});
+
+const irishFull = (change = () => {}) => finalDay("2026-02-10", "2026-02-11T01:00:00Z", (day) => {
+  for (const id of ["gas", "coal", "other", "hydro"]) day.zones.IE.generation[id] = row(700);
+  day.meta.attribution = [{ id: "entsoe", zones: europe }];
+  change(day);
+});
+
+test("ENTSO-E'de boşluğu olmayan gün de SEMO'ya geçmek için sıraya girer, geçince çıkar", () => {
+  const waiting = (day, now) => /: .*2026-02-10/.test(run([day], now, ["--pending=7", "--source=entsoe"], { ireland }).stderr);
+  assert.equal(waiting(irishFull(), "2026-02-12T00:00:00Z"), false, "27. saat: SEMO henüz yok");
+  assert.equal(waiting(irishFull(), "2026-02-13T00:00:00Z"), true, "51. saat");
+  assert.equal(waiting(irishFull((day) => { day.meta.fuelSource = { IE: "semo" }; }), "2026-02-13T00:00:00Z"), false);
+});
+
+test("Yeniden toplanan gün SEMO'dan yenilenir; SEMO o sırada yanıt vermezse eski SEMO değerleri ENTSO-E'ye dönmez", () => {
+  const before = () => irishFull((day) => {
+    day.meta.fuelSource = { IE: "semo" };
+    day.meta.attribution.push({ id: "semo", zones: ["IE"] });
+  });
+  const fresh = run([before()], "2026-02-14T12:00:00Z", ["--renew", "2026-02-10"], { ireland, semo: 10 }).days["2026-02-10"];
+  assert.deepEqual([fuels(fresh), fresh.meta.fuelSource], [fromSemo, { IE: "semo" }]);
+  const kept = run([before()], "2026-02-14T12:00:00Z", ["--renew", "2026-02-10"], { ireland }).days["2026-02-10"];
+  assert.deepEqual([fuels(kept), kept.meta.fuelSource], [[[700], [700], [700], [700]], { IE: "semo" }]);
+  assert.deepEqual([new Set(kept.zones.IE.generation.wind), new Set(kept.zones.IE.demand)], [new Set([30]), new Set([510])], "öteki değerler yenilenir");
 });

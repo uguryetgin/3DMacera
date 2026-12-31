@@ -65,7 +65,7 @@ const UPGRADE_SOURCES = { 2: ["energinet", "neso"] };
 const TOP_UP_WINDOWS_H = [[14, 17], ...Array.from({ length: 6 }, (_, k) => [26 + 24 * k, 29 + 24 * k])];
 // ENTSO-E'nin olağan gecikmesi birkaç saattir; ülkelerin kendi kaynağına ancak bundan uzun boşlukta bakılır.
 const NATIONAL_LATE_MS = 6 * 3600000;
-// SEMO santral ölçümünü yaklaşık bir buçuk gün sonra yayımlar; daha yeni boşluk için sorulmaz
+// SEMO santral ölçümünü yaklaşık bir buçuk gün sonra yayımlar; daha önce sorulmaz
 const SEMO_LATE_MS = 36 * 3600000;
 const SETTLE_MS = 3 * 3600000; // gün bittikten sonra kaynakların veriyi tamamlaması için beklenen süre
 const DAY_MS = 24 * 3600000;
@@ -232,7 +232,7 @@ async function collectEntsoe(date, startMs, { extras, priceRetry = null, onlyZon
   const alsoCredit = {};
   if (wanted.includes("IE") && !unavailable) {
     if (await fillIreland(zones, startMs, problems)) alsoCredit.eirgrid = ["IE"];
-    if (zones.IE && await fillIrishFuels(zones.IE.generation, startMs, problems)) alsoCredit.semo = ["IE"];
+    if (zones.IE && await takeIrishFuels(zones.IE.generation, startMs, problems)) alsoCredit.semo = ["IE"];
   }
   if (Object.keys(zones).length === 0) return { zones, problems, incomplete };
   if (zones.DE && await fillGermany(zones.DE, startMs, problems)) Object.assign(alsoCredit, { smard: ["DE"], tennet: ["DE"] });
@@ -331,26 +331,28 @@ async function fillIreland(zones, startMs, problems) {
   return filled;
 }
 
-// ENTSO-E'nin gaz, kömür, diğer ve hidroelektrik için boş bıraktığı adımları SEMO'nun santral ölçümüyle doldurur; yalnız boş saatleri
-// kapsayan aralığı sorar. Dönüş: doldurulan adım sayısı.
-async function fillIrishFuels(generation, startMs, problems) {
-  const ids = Object.keys(semo.UNITS), at = (i) => startMs + i * STEP_MINUTES * 60000;
-  const missing = Array.from({ length: STEPS }, (_, i) => i).filter((i) => at(i + 1) + SEMO_LATE_MS <= Date.now() && ids.some((id) => generation[id][i] == null));
-  if (missing.length === 0) return 0;
-  const half = 30 * 60000, from = Math.floor(at(missing[0]) / half) * half, to = Math.ceil(at(missing.at(-1) + 1) / half) * half, items = [];
+// Gün SEMO'da tamamlandıysa İrlanda'nın gaz, kömür, diğer ve hidroelektriğini bütün gün için SEMO'nun santral ölçümüyle değiştirir.
+// Tek adım ya da santral eksikse gün ENTSO-E'de kalır; iki kaynak aynı günde karışmaz. Dönüş: değiştirildi mi.
+const semoReady = (startMs) => startMs + DAY_MS + SEMO_LATE_MS <= Date.now();
+async function takeIrishFuels(generation, startMs, problems) {
+  if (!semoReady(startMs)) return false;
+  const items = [];
   for (let page = 1, pages = 1; page <= pages; page++) {
-    const { body, error } = await fetchJson(semo.url(from, to, page));
+    const { body, error } = await fetchJson(semo.url(startMs, startMs + DAY_MS, page));
     if (error) {
       problems.push(`IE: SEMO alınamadı (${error})`);
-      return 0;
+      return false;
     }
     if (page === 1) pages = semo.pageCount(body);
     items.push(...(body.items ?? []));
   }
   const fresh = semo.convert(items, startMs, STEPS, STEP_MINUTES);
-  const counts = ids.map((id) => [id, fillMissing(generation[id], fresh[id])]), filled = counts.reduce((sum, [, count]) => sum + count, 0);
-  if (filled) problems.push(`IE: ENTSO-E'de olmayan adımlar SEMO'dan dolduruldu (${counts.map(([id, count]) => `${id} ${count}`).join(", ")})`);
-  return filled;
+  if (Object.values(fresh).some((row) => filledSteps(row) < STEPS)) {
+    problems.push(`IE: SEMO'nun günü eksik, ENTSO-E'nin değerleri kaldı (kaydı olmayan santral: ${items.length ? semo.absent(items).join(", ") || "yok" : "hepsi"})`);
+    return false;
+  }
+  Object.assign(generation, fresh);
+  return true;
 }
 
 // Almanya'nın ENTSO-E'de boş kalan rüzgâr ve güneş adımlarını dört işletmecinin toplamıyla doldurur; dolu adıma dokunmaz.
@@ -580,6 +582,9 @@ function gapsOf(dayData, sources = ALL_SOURCES) {
     const complete = data && filledSteps(data.demand) === STEPS && generationSteps(data.generation) === STEPS && Object.values(data.generation).every(s => !s.some(Number.isFinite) || filledSteps(s) === STEPS);
     if (!complete) (out[ownerOf(zone)] ??= []).push(zone);
   }
+  // İrlanda, SEMO'nun santral ölçümü gelene kadar ENTSO-E'nin eksik santral listesiyle durur.
+  if (sources.includes("entsoe") && dayData.zones?.IE && dayData.meta?.date && !dayData.meta.fuelSource?.IE && semoReady(startOf(dayData.meta.date))
+    && !out.entsoe?.includes("IE")) (out.entsoe ??= []).push("IE");
   // Danimarka'nın termik üretimi, yakıt saatleri gelene kadar bütünüyle "Diğer"de durur.
   if (sources.includes("energinet") && dayData.meta && dayData.zones?.DK && !out.energinet) {
     const hours = storedHours(dayData.meta), settled = Date.now() >= startOf(dayData.meta.date) + DAY_MS + DK_HYDRO_MS;
@@ -652,8 +657,11 @@ async function topUpDay(date, gaps) {
       const gained = (target.demand.filter((v, i) => v == null && fresh.demand?.[i] != null).length)
         + Array.from({ length: STEPS }, (_, i) => sourceIds.some((id) => target.generation[id][i] == null && fresh.generation?.[id]?.[i] != null)).filter(Boolean).length;
       // Tahmin, daha çok adımı kapsıyorsa yenilenir; aynı adımların küçük değişikliği günü yeniden yazdırmaz.
+      const semoFuels = zone === "IE" && !day.meta.fuelSource?.IE && result.alsoCredit?.semo ? Object.keys(semo.UNITS) : [];
       const estimated = Math.max(0, filledSteps(fresh.estimate?.solar) - filledSteps(target.estimate?.solar));
-      if (gained + estimated === 0) continue;
+      if (gained + estimated + semoFuels.length === 0) continue;
+      for (const id of semoFuels) target.generation[id] = fresh.generation[id];
+      if (semoFuels.length) (day.meta.fuelSource ??= {}).IE = "semo";
       if (estimated) target.estimate = fresh.estimate;
       const demand = fillMissing(target.demand, fresh.demand);
       const generation = fillGeneration(target.generation, fresh.generation);
@@ -669,8 +677,9 @@ async function topUpDay(date, gaps) {
         else if (Array.isArray(entry.zones) && !entry.zones.includes(zone)) entry.zones.push(zone);
       }
       report.push(`${zone} talep +${demand}, üretim +${generation} (yalnızca boşluklar)`);
+      if (semoFuels.length) report.push(`${zone} ${semoFuels.length} yakıt SEMO'ya geçti`);
       if (estimated) report.push(`${zone} güneş tahmini ${filledSteps(target.estimate.solar)} adım`);
-      filled += gained + estimated;
+      filled += gained + estimated + semoFuels.length;
     }
     const hours = mergeHours(storedHours(day.meta), result.fuelHours);
     if (hours.gained > 0) {
@@ -719,6 +728,7 @@ async function collectDay(date, options) {
   const problems = [];
   const foreignPrices = {};
   let dkHours = previous?.meta.dkHours;
+  let fuelSource = previous?.meta.fuelSource;
   let updated = 0;
   let europeReady = false;
   for (const source of options.sources) {
@@ -747,6 +757,8 @@ async function collectDay(date, options) {
       const fresh = result.zones[zone], before = zones[zone];
       if (before) {
         if (source === "entsoe" && !fromFormer(zone)) entsoe.withhold(zone, before);
+        // SEMO yanıt vermediyse o günün SEMO değerleri ENTSO-E'nin eksik listesine dönmez.
+        if (zone === "IE" && fuelSource?.IE && !result.alsoCredit?.semo) for (const id of Object.keys(semo.UNITS)) fresh.generation[id] = before.generation[id];
         const measured = () => JSON.stringify([fresh.generation, fresh.demand, fresh.trade, fresh.forecast]);
         const own = measured();
         fillMissing(fresh.demand, before.demand);
@@ -780,6 +792,7 @@ async function collectDay(date, options) {
       const n = covered.filter((zone) => generationSteps(result.zones[zone].generation) > 0).length;
       europeReady = !result.incomplete && n >= Math.ceil((Object.keys(ZONES).length - NOT_COVERED.size) / 2);
     }
+    if (result.alsoCredit?.semo) fuelSource = { ...fuelSource, IE: "semo" };
     if (result.fuelHours) dkHours = mergeHours(dkHours ?? storedHours({ date }), result.fuelHours, true).rows;
     Object.assign(foreignPrices, result.foreignPrices || {});
     if (sourceOptions.extras) withExtras.add(source);
@@ -855,6 +868,7 @@ async function collectDay(date, options) {
       version: DATA_VERSION,
       attribution: [...attribution.values()],
       ...(dkHours && { dkHours }),
+      ...(fuelSource && { fuelSource }),
     },
     sources: sourceIds,
     zones: Object.fromEntries(Object.entries(zones).sort(([a], [b]) => a.localeCompare(b))),
