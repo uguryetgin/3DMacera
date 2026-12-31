@@ -4,9 +4,9 @@ import { CREDIT } from "./eirgrid.mjs";
 // Kurulu güç kararı yalnız incelenen döneme uygulanır.
 const noCapacity = {
   nuclear: "AL AT BA CY DE DK EE GE GR HR IE IT LT LU LV MD ME MK NO PL PT RS TR XK".split(" "),
-  // Belçika'nın yalnız kömürle çalışan gücü 0'dır; sanayi gazı yakan karma santralleri ENTSO-E'de gaz ve diğer sayılır.
-  // Norveç (26 MW) ve İsveç'in (69 MW) kömür kökenli gücü olduğu için onlar listede değildir (Eurostat, 2024).
-  coal: ["AL", "BE", "CH", "CY", "LT", "LU", "LV", "PT"],
+  // "coal" kömür kökenli sanayi gazını da kapsar. Belçika (Eylül 2026'da 187 GWh), Norveç (26 MW) ve İsveç (69 MW) bu yüzden
+  // listede değildir (Eurostat). Listeye ülke eklerken kurulu güçle birlikte Eurostat'ın aylık üretimine de bak.
+  coal: ["AL", "CH", "CY", "LT", "LU", "LV", "PT"],
   gas: ["AL", "BA", "ME"],
   wind: ["AL"],
   hydro: ["CY"],
