@@ -150,3 +150,11 @@ test("İncelenen türde santrali olmayan ülke 23 Aralık'tan sonra da sıfır g
  assert.deepEqual(DE.generation.nuclear,[null,7]);
  assert.deepEqual(meta.capacityZeros["ME.gas"],[0,1]);
 });
+test("Belçika'nın kömürü, Arnavutluk'un gazı ve rüzgârı santral olmadığı için sıfır yazılır; Norveç ve İsveç kömürü boş kalır",()=>{
+ const gen=(ids)=>({generation:{hydro:[5,null],...Object.fromEntries(ids.map(id=>[id,[null,null]]))}});
+ const day={meta:{date:"2026-12-10"},zones:{BE:gen(["coal"]),AL:gen(["gas","wind"]),NO:gen(["coal"]),SE:gen(["coal"])}};
+ const {zones,meta}=reconcile(day);
+ assert.deepEqual([zones.BE.generation.coal,zones.AL.generation.gas,zones.AL.generation.wind],[[0,null],[0,null],[0,null]]);
+ assert.deepEqual([zones.NO.generation.coal,zones.SE.generation.coal],[[null,null],[null,null]]);
+ assert.deepEqual(meta.capacityZeros,{"BE.coal":[0],"AL.gas":[0],"AL.wind":[0]});
+});
