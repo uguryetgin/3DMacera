@@ -808,6 +808,8 @@ async function collectDay(date, options) {
   }
   if (options.live && !europeReady) annotate("warning", `${date}: Avrupa kaynağı eksik, geçici veri korundu`);
 
+  // Tahmin yalnız kesinleşmiş güne yazılır; yoksa günü saklayan okuyucu onu geçici değer sayıp günü yeniden yeniden indirir.
+  if (!final) delete zones.DE?.estimate;
   germany.settle(zones.DE);
   const out = {
     meta: {

@@ -355,6 +355,16 @@ test("Amprion güneşi yayımlamadıysa ölçüm boş kalır, tahmin ayrı alana
   assert.equal("estimate" in last.days["2026-02-18"].zones.DE, false);
 });
 
+test("Kesinleşmemiş güne güneş tahmini yazılmaz", () => {
+  const before = finalDay("2026-02-17", "2026-02-19T22:00:00Z", ({ zones, meta }) => { meta.attribution[0].id = "entsoe"; Object.assign(zones.DE.generation, { wind: row(5), solar: row(5) }); });
+  const r = run([before, emptyGermany("2026-02-18", "2026-02-18T20:00:00Z")].map((day, i) => { if (i) day.meta.final = false; return day; }), "2026-02-18T21:30:00Z",
+    ["2026-02-18", "--source=entsoe"], { germany: { tennet: 1000, late: "Amprion" } });
+  const { zones, meta } = r.days["2026-02-18"];
+  assert.equal(meta.final, false, r.stderr + r.stdout);
+  assert.notEqual(meta.collectedAt, "2026-02-18T20:00:00Z", "gün yeniden yazılmalı");
+  assert.equal("estimate" in zones.DE, false);
+});
+
 test("TenneT'in sitesi yanıt vermezse Almanya boş kalır, kısmi toplam yazılmaz, gün değişmez", () => {
   const before = finalDay("2026-02-17", "2026-02-19T22:00:00Z", ({ zones }) => { Object.assign(zones.DE.generation, { wind: row(5), solar: row(5) }); });
   const day = emptyGermany("2026-02-18", "2026-02-19T01:00:00Z");
