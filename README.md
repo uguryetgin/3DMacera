@@ -142,7 +142,8 @@ gün içinde geç yayımlayabiliyor) fiyatı her saatlik çalışmada yalnızca 
 | `src/config.js` | Ülke listesi, kaynak renkleri, arayüz metinleri |
 | `public/geo/` | Ülke sınırları ve uydu zemini |
 | `public/data/` | Günlük veri dosyaları |
-| `scripts/collect.mjs` | Gerçek veri toplayıcı (ENTSO-E, SMARD, EPİAŞ, Energinet, NESO, EirGrid) |
+| `scripts/collect.mjs` | Gerçek veri toplayıcı (ENTSO-E, SMARD, EPİAŞ, Energinet, NESO, EirGrid, SEMO) |
+| `scripts/monthly.mjs` | Aylık üretim karışımı (Ember) |
 | `.github/workflows/collect.yml` | Toplayıcıyı GitHub Actions'ta elle çalıştırır |
 | `scripts/` | Sınır ve örnek veri üreten betikler |
 | `.github/workflows/update.yml` | Saatlik veri güncelleme ve GitHub Pages yayını |
@@ -234,6 +235,13 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
   sayılır ve toplam kalan türlerden kurulur.
 - Saatlik yayımlanan veriler 15 dakikalık adımlara aynı değerle yazılır (`resolutionMinutes` asıl çözünürlüğü belirtir).
 
+`public/data/monthly.json` ayrı bir dosyadır; günlük ve saatlik verinin yerine geçmez, onlarla toplanmaz:
+
+- `countries.<ülke>.month`: ülkenin Ember'deki son tam ayı (ülkeden ülkeye değişir), `gwh.<kaynak>`: ayın üretimi (GWh), `total`: Ember'in toplamı.
+  Ember'in satır vermediği tür `null`dur, sıfır değildir.
+- `missing.<ülke>`: gösterilmeyen ülke ve nedeni. Son ayı bir yıldan eski ülke de buradadır.
+- `source.modifiedAt` kaynağın değiştiği an, `collectedAt` alındığı andır. "Geçmiş günleri kesinleştir" işi, kaynak değiştiyse dosyayı yeniler.
+
 ## Güvenlik ve gizlilik
 
 - Sayfa yalnızca kendi adresinden dosya yükler; dış betik, yazı tipi, reklam ya da izleyici yoktur.
@@ -266,6 +274,12 @@ hangi günlerin bulunduğunu ve kesinleşmiş her günün değerlerinin son değ
   ortalanmış, termik üretim gün bitene kadar "Diğer" sınıfına konmuş, talep üretim ve net ithalattan hesaplanmıştır.
 - İrlanda'nın güneşi ve ENTSO-E'de boş kalan rüzgâr ile tüketim adımları: [EirGrid](https://www.smartgriddashboard.com/roi/),
   [Open Data Licence](https://www.smartgriddashboard.com/roi/open-data-license/) ("Supported by EirGrid Group Data").
+- İrlanda'nın ENTSO-E'de boş kalan gaz, kömür, diğer ve hidroelektrik adımları: [SEMO BM-086](https://www.sem-o.com/market-data/dynamic-reports/#BM-086)
+  santral ölçümü, aynı lisans ("Supported by EirGrid Group Data"). **Değişiklik:** ENTSO-E'nin saydığı santraller onun türleriyle
+  toplanmıştır (liste `scripts/lib/semo.mjs` içinde). Veri yaklaşık bir buçuk gün sonra gelir.
+- Aylık üretim karışımı (`monthly.json`): [Ember, Monthly Electricity Data](https://ember-energy.org/data/monthly-electricity-data/),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). **Değişiklik:** her ülkenin yalnız son tam ayı alınmış, değerler GWh'ye
+  çevrilmiş, biyoenerji ile öteki fosil ve yenilenebilir kaynaklar "diğer"de toplanmıştır.
   **Değişiklik:** değerler tam sayıya yuvarlanmış, gün doğumu ve batımındaki küçük eksi güneş ölçümleri sıfır sayılmıştır.
 - Büyük Britanya: NESO, [NESO Open Data Licence](https://www.neso.energy/data-portal/neso-open-licence)
   ("Supported by National Energy SO Open Data"). **Değişiklik:** üretim kalemleri yedi sınıfa toplanmış,

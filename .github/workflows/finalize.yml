@@ -70,6 +70,10 @@ jobs:
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/dispatches" -f ref=main \
               || echo "::warning::Yayın başlatılamadı; gün bir sonraki saatlik yayında siteye girer."
           }
+          # Aylık üretim karışımı (Ember). Kaynak değişmediyse dosya aynı kalır; alınamazsa eldeki dosya yayında kalır.
+          node scripts/monthly.mjs || echo "::warning::Aylık üretim yenilenemedi; önceki dosya duruyor."
+          git add public/data/monthly.json
+          git diff --cached --quiet || publish "Veri: aylık üretim"
           if [ -n "$INPUT_RENEW" ]; then
             RESULT=0
             node scripts/collect.mjs --renew "$INPUT_RENEW" || RESULT=$?
